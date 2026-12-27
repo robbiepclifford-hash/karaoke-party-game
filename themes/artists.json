@@ -1,0 +1,140 @@
+[{
+	"id": "art_westlife",
+	"displayName": "Westlife",
+	"type": "artist"
+},
+{
+	"id": "art_oasis",
+	"displayName": "Oasis",
+	"type": "artist"
+},
+{
+	"id": "art_the_killers",
+	"displayName": "The Killers",
+	"type": "artist"
+},
+{
+	"id": "art_thin_lizzy",
+	"displayName": "Thin Lizzy",
+	"type": "artist"
+},
+{
+	"id": "art_u2",
+	"displayName": "U2",
+	"type": "artist"
+},
+{
+	"id": "art_beatles",
+	"displayName": "The Beatles",
+	"type": "artist"
+},
+{
+	"id": "art_the_pogues",
+	"displayName": "The Pogues & Shane MacGowan",
+	"type": "artist"
+},
+{
+	"id": "art_christy_moore",
+	"displayName": "Christy Moore",
+	"type": "artist"
+},
+{
+	"id": "art_backstreet_boys",
+	"displayName": "Backstreet Boys",
+	"type": "artist"
+},
+{
+	"id": "art_nsync",
+	"displayName": "NSYNC",
+	"type": "artist"
+},
+{
+	"id": "art_mcr",
+	"displayName": "My Chemical Romance",
+	"type": "artist"
+},
+{
+	"id": "art_abba",
+	"displayName": "ABBA",
+	"type": "artist"
+},
+{
+	"id": "art_queen",
+	"displayName": "Queen",
+	"type": "artist"
+},
+{
+	"id": "art_fleetwood_mac",
+	"displayName": "Fleetwood Mac",
+	"type": "artist"
+},
+{
+	"id": "art_spice_girls",
+	"displayName": "Spice Girls",
+	"type": "artist"
+},
+{
+	"id": "art_britney_spears",
+	"displayName": "Britney Spears",
+	"type": "artist"
+},
+{
+	"id": "art_robbie_williams",
+	"displayName": "Robbie Williams",
+	"type": "artist"
+},
+{
+	"id": "art_coldplay",
+	"displayName": "Coldplay",
+	"type": "artist"
+},
+{
+	"id": "art_arctic_monkeys",
+	"displayName": "Arctic Monkeys",
+	"type": "artist"
+},
+{
+	"id": "art_blink_182",
+	"displayName": "Blink-182 & Green Day",
+	"type": "artist"
+},
+{
+	"id": "art_eminem",
+	"displayName": "Eminem",
+	"type": "artist"
+},
+{
+	"id": "art_beyonce",
+	"displayName": "Beyoncé & Destiny's Child",
+	"type": "artist"
+},
+{
+	"id": "art_rihanna",
+	"displayName": "Rihanna",
+	"type": "artist"
+},
+{
+	"id": "art_lady_gaga",
+	"displayName": "Lady Gaga",
+	"type": "artist"
+},
+{
+	"id": "art_taylor_swift",
+	"displayName": "Taylor Swift",
+	"type": "artist"
+},
+{
+	"id": "art_red_hot_chili",
+	"displayName": "Red Hot Chili Peppers (Slane Era)",
+	"type": "artist"
+},
+{
+	"id": "art_amy_winehouse",
+	"displayName": "Amy Winehouse",
+	"type": "artist"
+},
+{
+	"id": "art_bon_jovi",
+	"displayName": "Bon Jovi",
+	"type": "artist"
+}]

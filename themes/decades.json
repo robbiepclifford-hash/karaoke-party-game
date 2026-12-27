@@ -1,0 +1,90 @@
+[{
+	"id": "dec_60s_motown_soul",
+	"displayName": "60s Motown & Classic Soul",
+	"type": "decade"
+},
+{
+	"id": "dec_70s_disco_glam",
+	"displayName": "70s Disco & Wedding Floorfillers",
+	"type": "decade"
+},
+{
+	"id": "dec_80s_pub_rock",
+	"displayName": "80s Power Ballads & Pub Rock",
+	"type": "decade"
+},
+{
+	"id": "dec_80s_synth_pop",
+	"displayName": "80s Synth & Guilty Pop",
+	"type": "decade"
+},
+{
+	"id": "dec_90s_boybands",
+	"displayName": "90s Boybands (Westlife, Boyzone & More)",
+	"type": "decade"
+},
+{
+	"id": "dec_90s_girl_power",
+	"displayName": "90s Girl Power & Pop Divas",
+	"type": "decade"
+},
+{
+	"id": "dec_90s_britpop",
+	"displayName": "90s Britpop & Lad Rock",
+	"type": "decade"
+},
+{
+	"id": "dec_90s_eurodance",
+	"displayName": "90s Eurodance & Clubland Anthems",
+	"type": "decade"
+},
+{
+	"id": "dec_90s_teen_disco",
+	"displayName": "90s Teenage Disco Slow Set",
+	"type": "decade"
+},
+{
+	"id": "dec_90s_grunge_alt",
+	"displayName": "90s Grunge & Alt Rock",
+	"type": "decade"
+},
+{
+	"id": "dec_90s_rnb_hiphop",
+	"displayName": "90s Old School R&B & Hip-Hop",
+	"type": "decade"
+},
+{
+	"id": "dec_00s_indie_oxegen",
+	"displayName": "2000s Oxegen & Indie Disco",
+	"type": "decade"
+},
+{
+	"id": "dec_00s_emo_poppunk",
+	"displayName": "2000s Emo & Pop-Punk (Kerrang! Era)",
+	"type": "decade"
+},
+{
+	"id": "dec_00s_club_bangers",
+	"displayName": "2000s Coppers & Nightclub Classics",
+	"type": "decade"
+},
+{
+	"id": "dec_00s_rnb_divas",
+	"displayName": "2000s R&B & Pop Divas",
+	"type": "decade"
+},
+{
+	"id": "dec_00s_irish_charts",
+	"displayName": "2000s Irish Chart Toppers",
+	"type": "decade"
+},
+{
+	"id": "dec_10s_college_pres",
+	"displayName": "2010s College Pre-Drinks Bangers",
+	"type": "decade"
+},
+{
+	"id": "dec_10s_edm_pop",
+	"displayName": "2010s Big Pop & Festival Anthems",
+	"type": "decade"
+}]

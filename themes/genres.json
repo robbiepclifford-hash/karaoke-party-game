@@ -1,0 +1,90 @@
+[{
+	"id": "gen_irish_ballads",
+	"displayName": "Irish Rebel & Pub Ballads",
+	"type": "genre"
+},
+{
+	"id": "gen_irish_indie",
+	"displayName": "Irish Indie & Rock (Bell X1, Frames & More)",
+	"type": "genre"
+},
+{
+	"id": "gen_eurovision_gold",
+	"displayName": "Eurovision Bangers & Irish Legends",
+	"type": "genre"
+},
+{
+	"id": "gen_country_jiving",
+	"displayName": "Irish Country & Jiving Anthems",
+	"type": "genre"
+},
+{
+	"id": "gen_disney_renaissance",
+	"displayName": "90s Disney & Animated Soundtracks",
+	"type": "genre"
+},
+{
+	"id": "gen_wedding_floorfillers",
+	"displayName": "Irish Wedding Band Staples",
+	"type": "genre"
+},
+{
+	"id": "gen_one_hit_wonders",
+	"displayName": "Iconic One-Hit Wonders",
+	"type": "genre"
+},
+{
+	"id": "gen_boyband_girlband",
+	"displayName": "Boyband vs. Girlband Showdown",
+	"type": "genre"
+},
+{
+	"id": "gen_uk_garage_dance",
+	"displayName": "Clubland, Trance & Dance Vocals",
+	"type": "genre"
+},
+{
+	"id": "gen_diva_belters",
+	"displayName": "Full-Lung Diva Belters",
+	"type": "genre"
+},
+{
+	"id": "gen_movie_soundtracks",
+	"displayName": "Iconic Movie & Musical Soundtracks",
+	"type": "genre"
+},
+{
+	"id": "gen_guilty_pleasures",
+	"displayName": "Shameless Guilty Pleasures",
+	"type": "genre"
+},
+{
+	"id": "gen_rock_anthems",
+	"displayName": "Air-Guitar Rock Anthems",
+	"type": "genre"
+},
+{
+	"id": "gen_duet_showdowns",
+	"displayName": "Iconic Duets (Solo or Pair Up)",
+	"type": "genre"
+},
+{
+	"id": "gen_now_thats_music",
+	"displayName": "Now That's What I Call Music! Hits",
+	"type": "genre"
+},
+{
+	"id": "gen_kerrang_singalongs",
+	"displayName": "Pop-Punk & Nu-Metal Sing-Alongs",
+	"type": "genre"
+},
+{
+	"id": "gen_irish_folk_trad",
+	"displayName": "Trad, Folk & Session Sing-Alongs",
+	"type": "genre"
+},
+{
+	"id": "gen_sunday_session",
+	"displayName": "Acoustic & Sunday Session Classics",
+	"type": "genre"
+}]á
