@@ -712,6 +712,8 @@
       const state = {
         screen: 'setup',            // 'setup' | 'reroll' | 'ready' | 'active' | 'voting' | 'roundWinner' | 'podium'
         players: [],                // [{ id, name, wins }]
+        roundQueue: [],             // Shuffled per-round singer lineup
+        lastFirstSingerId: null,    // Prevents the same singer opening back-to-back rounds
         totalRounds: 3,
         selectedCategory: 'all',    // 'all' | 'decade' | 'genre' | 'artist'
         currentRound: 1,
@@ -1209,8 +1211,27 @@
       /* ===================================================================
        * 10. ROUND START: THEME DRAW & 10-SECOND REROLL WINDOW
        * =================================================================== */
+      /**
+       * Creates a freshly shuffled singer queue for the round using Fisher-Yates,
+       * avoiding repeating the previous round's opening singer when possible.
+       */
+      function shuffleRoundQueue() {
+        const queue = [...state.players];
+        for (let i = queue.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [queue[i], queue[j]] = [queue[j], queue[i]];
+        }
+        if (queue.length > 1 && state.lastFirstSingerId && queue[0].id === state.lastFirstSingerId) {
+          const swapIdx = 1 + Math.floor(Math.random() * (queue.length - 1));
+          [queue[0], queue[swapIdx]] = [queue[swapIdx], queue[0]];
+        }
+        state.roundQueue = queue;
+        state.lastFirstSingerId = queue.length > 0 ? queue[0].id : null;
+      }
+
       function startRoundReroll() {
         state.currentSingerIndex = 0;
+        shuffleRoundQueue();
         const drawn = drawNonRepeatingTheme();
         if (!drawn) return;
 
@@ -1275,7 +1296,7 @@
        * 11. SINGER READY BUFFER (PRE-PERFORMANCE STANDBY)
        * =================================================================== */
       function enterSingerReadyBuffer() {
-        const singer = state.players[state.currentSingerIndex];
+        const singer = state.roundQueue[state.currentSingerIndex];
         if (!singer) {
           enterVotingScreen();
           return;
@@ -1287,7 +1308,7 @@
         els.readyRoundLabel.textContent = `Round ${state.currentRound} of ${state.totalRounds}`;
         els.readyThemeType.textContent = state.currentTheme.type.toUpperCase();
         els.readyThemeName.textContent = state.currentTheme.displayName;
-        els.readyQueueBadge.textContent = `Singer ${state.currentSingerIndex + 1} of ${state.players.length} • Cue Track`;
+        els.readyQueueBadge.textContent = `Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length} • Cue Track`;
         els.readySingerName.textContent = singer.name;
       }
 
@@ -1302,7 +1323,7 @@
       }
 
       function startActivePerformance() {
-        const singer = state.players[state.currentSingerIndex];
+        const singer = state.roundQueue[state.currentSingerIndex];
         if (!singer) return;
 
         showScreen('active');
@@ -1310,12 +1331,12 @@
         els.headerStatus.textContent = `Round ${state.currentRound} • Performing`;
 
         // Populate high-contrast stage details
-        els.activeQueueMeta.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Singer ${state.currentSingerIndex + 1} of ${state.players.length}`;
+        els.activeQueueMeta.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length}`;
         els.activeSingerName.textContent = singer.name;
         els.activeThemeName.textContent = state.currentTheme.displayName;
 
         // Contextual Next button label
-        const isLastSinger = state.currentSingerIndex >= state.players.length - 1;
+        const isLastSinger = state.currentSingerIndex >= state.roundQueue.length - 1;
         els.btnActiveNextLabel.textContent = isLastSinger ? 'Go to Voting' : 'Next Singer';
 
         // Initialize 2-minute countdown synchronously
@@ -1410,7 +1431,7 @@
 
       function advanceFromActivePerformance() {
         playChime('tap');
-        if (state.currentSingerIndex < state.players.length - 1) {
+        if (state.currentSingerIndex < state.roundQueue.length - 1) {
           state.currentSingerIndex += 1;
           enterSingerReadyBuffer();
         } else {
@@ -1802,6 +1823,8 @@
         // Reset ephemeral session state while preserving localStorage theme history & player roster
         state.currentRound = 1;
         state.currentSingerIndex = 0;
+        state.roundQueue = [];
+        state.lastFirstSingerId = null;
         state.currentTheme = null;
         state.roundHistory = [];
         state.players.forEach((p) => {
@@ -1915,6 +1938,8 @@
         els.btnStartGame.addEventListener('click', () => {
           if (state.players.length < 2) return;
           state.currentRound = 1;
+          state.roundQueue = [];
+          state.lastFirstSingerId = null;
           state.roundHistory = [];
           state.players.forEach((p) => (p.wins = 0));
           playChime('tap');
