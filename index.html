@@ -216,7 +216,7 @@
         <div class="flex items-center justify-between gap-4 pt-1 border-t border-slate-800">
           <div>
             <div class="text-sm font-extrabold uppercase tracking-wider text-slate-300">Rounds</div>
-            <div class="text-xs text-slate-400">New theme & vote each round</div>
+            <div class="text-xs text-slate-400">New theme &amp; vote each round</div>
           </div>
           <div class="flex items-center gap-3">
             <button
@@ -345,6 +345,10 @@
           <span class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">Timer On Standby</span>
           <span class="text-5xl font-black text-slate-300 tabular-nums tracking-tight">02:00</span>
         </div>
+
+        <p id="ready-on-deck" class="text-xs font-bold uppercase tracking-widest text-sky-400/90 hidden">
+          On Deck Next: Sarah
+        </p>
 
         <p class="text-sm text-slate-400 max-w-sm leading-relaxed">
           Cue up the YouTube lyrics video on screen. Tap <strong class="text-white">Singer Ready</strong> the moment the music starts.
@@ -638,7 +642,7 @@
       const STORAGE_KEY_SESSION_STATE = 'karaoke_session_state_v1';
       const THEME_ID_REGEX = /^[a-z]{3}_[a-z0-9_]+$/;
       const PERFORMANCE_DURATION_MS = 120000; // 2-minute performance timer
-      const ROUND_TRANSITION_DELAY_MS = 3000; // 3-second pause after round vote before next theme draw
+      const ROUND_TRANSITION_DELAY_MS = 3000; // 3-second delay after vote before next theme draw
       const SWIPE_THRESHOLD_PX = 75;          // TAC-02 horizontal left swipe threshold
       const SWIPE_MAX_VERTICAL_PX = 90;       // Vertical drift guard
 
@@ -704,7 +708,7 @@
       const state = {
         screen: 'setup',               // 'setup' | 'reroll' | 'ready' | 'active' | 'voting' | 'roundWinner' | 'podium'
         players: [],                   // [{ id, name, wins }]
-        roundQueue: [],                // Shuffled per-round singer lineup
+        roundQueue: [],                // Shuffled per-round singer lineup (references objects in state.players)
         lastRoundFinalSingerId: null,  // Prevents ending Round N and starting Round N+1 back-to-back
         roundLastActualSingerId: null, // Tracks the last singer who actually performed in the current round
         totalRounds: 3,
@@ -740,7 +744,7 @@
       };
 
       /* ===================================================================
-       * 3. DOM ELEMENT CACHE
+       * 3. DOM ELEMENT CACHE (Complete mapping for all 7 screens + dialogs)
        * =================================================================== */
       const els = {
         headerStatus: document.getElementById('header-status'),
@@ -773,22 +777,20 @@
         btnResetHistory: document.getElementById('btn-reset-history'),
         btnStartGame: document.getElementById('btn-start-game'),
 
-        // Reroll
-        rerollRoundBadge: document.getElementById('reroll-round-badge'),
-        // Reroll / Theme Decision
+        // Theme Draw / Reroll Decision
         rerollRoundBadge: document.getElementById('reroll-round-badge'),
         rerollTypeBadge: document.getElementById('reroll-type-badge'),
         rerollThemeName: document.getElementById('reroll-theme-name'),
-        rerollActionDock: document.getElementById('reroll-action-dock'),
         btnSelectTheme: document.getElementById('btn-select-theme'),
         btnRerollTheme: document.getElementById('btn-reroll-theme'),
 
-        // Ready Buffer
+        // Singer Ready
         readyRoundLabel: document.getElementById('ready-round-label'),
         readyThemeType: document.getElementById('ready-theme-type'),
         readyThemeName: document.getElementById('ready-theme-name'),
         readyQueueBadge: document.getElementById('ready-queue-badge'),
         readySingerName: document.getElementById('ready-singer-name'),
+        readyOnDeck: document.getElementById('ready-on-deck'),
         btnSingerReady: document.getElementById('btn-singer-ready'),
         btnSkipSinger: document.getElementById('btn-skip-singer'),
 
@@ -821,7 +823,7 @@
         roundTransitionBar: document.getElementById('round-transition-bar'),
         btnSkipTransition: document.getElementById('btn-skip-transition'),
 
-        // Podium
+        // Final Podium
         podiumHeadline: document.getElementById('podium-headline'),
         podiumWinnersGrid: document.getElementById('podium-winners-grid'),
         podiumTotalVotes: document.getElementById('podium-total-votes'),
@@ -839,13 +841,289 @@
       };
 
       /* ===================================================================
-       * 7B. SESSION STATE PERSISTENCE (Survives reloads / leaving page)
+       * 4. GENERAL UTILITIES
+       * =================================================================== */
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function capitalize(str) {
+        if (!str) return '';
+        return str.charAt(0).toUpperCase() + str.slice(1);
+      }
+
+      function formatClock(ms) {
+        const clamped = Math.max(0, Math.ceil(ms / 1000));
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+
+      function generatePlayerId() {
+        return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      }
+
+      /* ===================================================================
+       * 5. SYNTHESIZED AUDIO CUES (Zero External Assets)
+       * =================================================================== */
+      let audioCtx = null;
+
+      function getAudioContext() {
+        try {
+          if (!audioCtx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) audioCtx = new AudioCtx();
+          }
+          if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume();
+          }
+          return audioCtx;
+        } catch (err) {
+          return null;
+        }
+      }
+
+      function playChime(type) {
+        if (!state.soundEnabled) return;
+        const ctx = getAudioContext();
+        if (!ctx) return;
+
+        try {
+          const now = ctx.currentTime;
+          const playTone = (freq, startOffset, duration, gainVal = 0.08, wave = 'sine') => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = wave;
+            osc.frequency.setValueAtTime(freq, now + startOffset);
+            gain.gain.setValueAtTime(0.0001, now + startOffset);
+            gain.gain.exponentialRampToValueAtTime(gainVal, now + startOffset + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + startOffset);
+            osc.stop(now + startOffset + duration + 0.02);
+          };
+
+          if (type === 'tap') {
+            playTone(520, 0, 0.06, 0.05, 'triangle');
+          } else if (type === 'lock') {
+            playTone(523.25, 0, 0.1, 0.07);
+            playTone(659.25, 0.08, 0.14, 0.08);
+          } else if (type === 'start') {
+            playTone(440, 0, 0.09, 0.08);
+            playTone(554.37, 0.08, 0.09, 0.08);
+            playTone(659.25, 0.16, 0.18, 0.09);
+          } else if (type === 'timeup') {
+            playTone(392, 0, 0.18, 0.1, 'sawtooth');
+            playTone(392, 0.22, 0.18, 0.1, 'sawtooth');
+            playTone(523.25, 0.44, 0.35, 0.1, 'triangle');
+            if (navigator.vibrate) navigator.vibrate([180, 90, 240]);
+          } else if (type === 'win') {
+            playTone(523.25, 0, 0.1, 0.08);
+            playTone(659.25, 0.09, 0.1, 0.08);
+            playTone(783.99, 0.18, 0.12, 0.08);
+            playTone(1046.5, 0.28, 0.26, 0.09);
+          }
+        } catch (err) {
+          // Ignore audio errors on restricted devices
+        }
+      }
+
+      function updateSoundToggleUI() {
+        els.iconSoundOn.classList.toggle('hidden', !state.soundEnabled);
+        els.iconSoundOff.classList.toggle('hidden', state.soundEnabled);
+      }
+
+      /* ===================================================================
+       * 6. TOAST & IN-APP CONFIRMATION MODAL HELPERS
+       * =================================================================== */
+      let toastTimeoutId = null;
+      let modalConfirmCallback = null;
+
+      function showToast(message) {
+        if (!els.toastPill) return;
+        els.toastPill.textContent = message;
+        els.toastPill.classList.remove('opacity-0', 'translate-y-4');
+        els.toastPill.classList.add('opacity-100', 'translate-y-0');
+
+        if (toastTimeoutId) clearTimeout(toastTimeoutId);
+        toastTimeoutId = setTimeout(() => {
+          els.toastPill.classList.remove('opacity-100', 'translate-y-0');
+          els.toastPill.classList.add('opacity-0', 'translate-y-4');
+        }, 2600);
+      }
+
+      function openConfirmModal(title, message, confirmLabel, onConfirm) {
+        els.modalTitle.textContent = title;
+        els.modalMessage.textContent = message;
+        els.modalConfirm.textContent = confirmLabel || 'Confirm';
+        modalConfirmCallback = onConfirm;
+        els.appModal.classList.remove('hidden');
+      }
+
+      function closeConfirmModal() {
+        els.appModal.classList.add('hidden');
+        modalConfirmCallback = null;
+      }
+
+      /* ===================================================================
+       * 7. TAC-03: GENERIC THEME INGESTION ENGINE
+       * =================================================================== */
+      function validateThemeEntry(entry) {
+        return (
+          entry &&
+          typeof entry === 'object' &&
+          typeof entry.id === 'string' &&
+          THEME_ID_REGEX.test(entry.id) &&
+          typeof entry.displayName === 'string' &&
+          entry.displayName.trim().length > 0 &&
+          ['decade', 'genre', 'artist'].includes(entry.type)
+        );
+      }
+
+      async function loadThemeLibraries() {
+        // Seed immediately with embedded library so UI is interactive at once
+        state.themes = [...EMBEDDED_THEMES];
+        state.themesSource = 'embedded';
+        updateSetupPoolStats();
+
+        try {
+          const results = await Promise.allSettled(
+            EXTERNAL_THEME_FILES.map(async (path) => {
+              const response = await fetch(path, { cache: 'no-store' });
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              return response.json();
+            })
+          );
+
+          const externalEntries = [];
+          const seenIds = new Set();
+
+          results.forEach((res) => {
+            if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+              res.value.forEach((item) => {
+                if (validateThemeEntry(item) && !seenIds.has(item.id)) {
+                  seenIds.add(item.id);
+                  externalEntries.push({
+                    id: item.id,
+                    displayName: item.displayName.trim(),
+                    type: item.type,
+                  });
+                }
+              });
+            }
+          });
+
+          if (externalEntries.length > 0) {
+            state.themes = externalEntries;
+            state.themesSource = 'external';
+          }
+        } catch (err) {
+          // Keep embedded fallback library silently when previewing standalone
+        }
+
+        updateSetupPoolStats();
+      }
+
+      /* ===================================================================
+       * 8. TAC-04: NON-REPEATING THEME SELECTION & PERSISTENT CACHE
+       * =================================================================== */
+      function getUsedThemeIds() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY_USED_THEMES);
+          if (!raw) return [...state.memoryUsedThemesFallback];
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+        } catch (err) {
+          return [...state.memoryUsedThemesFallback];
+        }
+      }
+
+      function saveUsedThemeIds(ids) {
+        state.memoryUsedThemesFallback = [...ids];
+        try {
+          localStorage.setItem(STORAGE_KEY_USED_THEMES, JSON.stringify(ids));
+        } catch (err) {
+          // Fallback array already updated in memory
+        }
+      }
+
+      function clearUsedThemeIds() {
+        state.memoryUsedThemesFallback = [];
+        try {
+          localStorage.removeItem(STORAGE_KEY_USED_THEMES);
+        } catch (err) {
+          // Ignore storage error
+        }
+      }
+
+      function getActiveCategoryPool() {
+        if (state.selectedCategory === 'all') {
+          return state.themes;
+        }
+        const filtered = state.themes.filter((t) => t.type === state.selectedCategory);
+        return filtered.length > 0 ? filtered : state.themes;
+      }
+
+      function drawNonRepeatingTheme(excludeId = null) {
+        const pool = getActiveCategoryPool();
+        if (pool.length === 0) {
+          showToast('No themes available in library.');
+          return null;
+        }
+
+        let usedIds = getUsedThemeIds();
+        let candidates = pool.filter((t) => !usedIds.includes(t.id) && t.id !== excludeId);
+
+        // Pool exhaustion: reset history cleanly and draw from refreshed pool
+        if (candidates.length === 0) {
+          const poolIds = new Set(pool.map((t) => t.id));
+          usedIds = usedIds.filter((id) => !poolIds.has(id));
+          if (usedIds.length === 0) {
+            clearUsedThemeIds();
+          } else {
+            saveUsedThemeIds(usedIds);
+          }
+          showToast('All themes used — pool refreshed!');
+          candidates = pool.filter((t) => t.id !== excludeId);
+          if (candidates.length === 0) candidates = [...pool];
+        }
+
+        const picked = candidates[Math.floor(Math.random() * candidates.length)];
+        if (!usedIds.includes(picked.id)) {
+          usedIds.push(picked.id);
+          saveUsedThemeIds(usedIds);
+        }
+
+        updateSetupPoolStats();
+        return picked;
+      }
+
+      /* ===================================================================
+       * 9. SESSION STATE PERSISTENCE (Survives accidental exit / refresh)
        * =================================================================== */
       function saveSessionState() {
         try {
+          // Calculate live remaining ms if performance timer is running
+          const livePerfRemainingMs =
+            state.screen === 'active' && !state.perfPaused && !state.perfExpired
+              ? Math.max(0, state.perfEndTime - Date.now())
+              : state.perfRemainingMs;
+
           const payload = {
+            version: 1,
+            savedAt: Date.now(),
             screen: state.screen,
-            players: state.players,
+            players: state.players.map((p) => ({
+              id: p.id,
+              name: p.name,
+              wins: p.wins,
+            })),
             roundQueueIds: state.roundQueue.map((p) => p.id),
             lastRoundFinalSingerId: state.lastRoundFinalSingerId,
             roundLastActualSingerId: state.roundLastActualSingerId,
@@ -857,10 +1135,7 @@
             roundHistory: state.roundHistory,
             roundWinnerSnapshot: state.roundWinnerSnapshot,
             transitionEndTime: state.transitionEndTime,
-            perfRemainingMs:
-              state.screen === 'active' && !state.perfPaused && !state.perfExpired
-                ? Math.max(0, state.perfEndTime - Date.now())
-                : state.perfRemainingMs,
+            perfRemainingMs: livePerfRemainingMs,
             perfEndTime: state.perfEndTime,
             perfPaused: state.perfPaused,
             perfExpired: state.perfExpired,
@@ -868,9 +1143,10 @@
             votingTieMode: state.votingTieMode,
             soundEnabled: state.soundEnabled,
           };
+
           localStorage.setItem(STORAGE_KEY_SESSION_STATE, JSON.stringify(payload));
         } catch (err) {
-          // Silently ignore if storage is unavailable or full
+          // Ignore storage quota or privacy-mode errors gracefully
         }
       }
 
@@ -878,114 +1154,114 @@
         try {
           const raw = localStorage.getItem(STORAGE_KEY_SESSION_STATE);
           if (!raw) return false;
-          const saved = JSON.parse(raw);
-          if (!saved || typeof saved !== 'object') return false;
+          const data = JSON.parse(raw);
+          if (!data || typeof data !== 'object' || !Array.isArray(data.players)) {
+            return false;
+          }
 
-          // Hydrate roster & settings defensively
-          state.players = Array.isArray(saved.players)
-            ? saved.players.filter(
-                (p) => p && typeof p.id === 'string' && typeof p.name === 'string'
-              ).map((p) => ({
-                id: p.id,
-                name: p.name,
-                wins: Number.isFinite(p.wins) ? p.wins : 0,
-              }))
-            : [];
+          // Restore setup & general preferences
+          state.players = data.players
+            .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+            .map((p) => ({
+              id: p.id,
+              name: p.name,
+              wins: Number.isFinite(p.wins) ? p.wins : 0,
+            }));
 
-          const playerById = new Map(state.players.map((p) => [p.id, p]));
-          state.roundQueue = Array.isArray(saved.roundQueueIds)
-            ? saved.roundQueueIds.map((id) => playerById.get(id)).filter(Boolean)
-            : [];
+          if (Number.isInteger(data.totalRounds) && data.totalRounds >= 1 && data.totalRounds <= 15) {
+            state.totalRounds = data.totalRounds;
+          }
+          if (['all', 'decade', 'genre', 'artist'].includes(data.selectedCategory)) {
+            state.selectedCategory = data.selectedCategory;
+          }
+          if (typeof data.soundEnabled === 'boolean') {
+            state.soundEnabled = data.soundEnabled;
+          }
 
-          state.lastRoundFinalSingerId =
-            typeof saved.lastRoundFinalSingerId === 'string' ? saved.lastRoundFinalSingerId : null;
-          state.roundLastActualSingerId =
-            typeof saved.roundLastActualSingerId === 'string' ? saved.roundLastActualSingerId : null;
-          state.totalRounds =
-            Number.isInteger(saved.totalRounds) && saved.totalRounds >= 1 && saved.totalRounds <= 10
-              ? saved.totalRounds
-              : 3;
-          state.selectedCategory = ['all', 'decade', 'genre', 'artist'].includes(saved.selectedCategory)
-            ? saved.selectedCategory
-            : 'all';
-          state.currentRound =
-            Number.isInteger(saved.currentRound) && saved.currentRound >= 1 ? saved.currentRound : 1;
-          state.currentSingerIndex =
-            Number.isInteger(saved.currentSingerIndex) && saved.currentSingerIndex >= 0
-              ? saved.currentSingerIndex
-              : 0;
-          state.currentTheme = validateThemeEntry(saved.currentTheme) ? saved.currentTheme : null;
-          state.roundHistory = Array.isArray(saved.roundHistory) ? saved.roundHistory : [];
-          state.roundWinnerSnapshot = saved.roundWinnerSnapshot || null;
-          state.transitionEndTime = Number.isFinite(saved.transitionEndTime) ? saved.transitionEndTime : 0;
-
-          state.perfRemainingMs = Number.isFinite(saved.perfRemainingMs)
-            ? saved.perfRemainingMs
-            : PERFORMANCE_DURATION_MS;
-          state.perfEndTime = Number.isFinite(saved.perfEndTime) ? saved.perfEndTime : 0;
-          state.perfPaused = typeof saved.perfPaused === 'boolean' ? saved.perfPaused : true;
-          state.perfExpired = typeof saved.perfExpired === 'boolean' ? saved.perfExpired : false;
-
-          state.votingSelectedIds = new Set(
-            Array.isArray(saved.votingSelectedIds)
-              ? saved.votingSelectedIds.filter((id) => playerById.has(id))
-              : []
-          );
-          state.votingTieMode = Boolean(saved.votingTieMode);
-          state.soundEnabled = typeof saved.soundEnabled === 'boolean' ? saved.soundEnabled : true;
-
-          // Sync persistent header & setup controls
-          els.iconSoundOn.classList.toggle('hidden', !state.soundEnabled);
-          els.iconSoundOff.classList.toggle('hidden', state.soundEnabled);
+          updateSoundToggleUI();
           els.displayTotalRounds.textContent = String(state.totalRounds);
           renderCategoryButtons();
           renderPlayerList();
 
-          // Rehydrate active screen cleanly
-          const targetScreen = saved.screen || 'setup';
-          if (targetScreen === 'setup' || state.players.length < 2) {
+          // If saved screen was setup or insufficient players exist, stay on setup cleanly
+          const validScreens = ['setup', 'reroll', 'ready', 'active', 'voting', 'roundWinner', 'podium'];
+          if (!validScreens.includes(data.screen) || data.screen === 'setup' || state.players.length < 2) {
             showScreen('setup');
             return false;
           }
 
-          if (targetScreen === 'reroll' && state.currentTheme) {
+          // Restore active match state
+          const playerMap = new Map(state.players.map((p) => [p.id, p]));
+          const restoredQueue = Array.isArray(data.roundQueueIds)
+            ? data.roundQueueIds.map((id) => playerMap.get(id)).filter(Boolean)
+            : [];
+          state.roundQueue = restoredQueue.length > 0 ? restoredQueue : [...state.players];
+
+          state.lastRoundFinalSingerId = typeof data.lastRoundFinalSingerId === 'string' ? data.lastRoundFinalSingerId : null;
+          state.roundLastActualSingerId = typeof data.roundLastActualSingerId === 'string' ? data.roundLastActualSingerId : null;
+          state.currentRound = Number.isInteger(data.currentRound) && data.currentRound >= 1 ? data.currentRound : 1;
+          state.currentSingerIndex = Number.isInteger(data.currentSingerIndex) && data.currentSingerIndex >= 0
+            ? Math.min(data.currentSingerIndex, Math.max(0, state.roundQueue.length - 1))
+            : 0;
+          state.currentTheme = data.currentTheme && typeof data.currentTheme.displayName === 'string'
+            ? data.currentTheme
+            : drawNonRepeatingTheme();
+          state.roundHistory = Array.isArray(data.roundHistory) ? data.roundHistory : [];
+          state.roundWinnerSnapshot = data.roundWinnerSnapshot || null;
+
+          state.votingTieMode = Boolean(data.votingTieMode);
+          state.votingSelectedIds = new Set(
+            Array.isArray(data.votingSelectedIds)
+              ? data.votingSelectedIds.filter((id) => playerMap.has(id))
+              : []
+          );
+
+          // Route directly into the restored screen
+          if (data.screen === 'reroll') {
+            renderRerollScreen();
             showScreen('reroll');
-            els.headerStatus.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Theme Draw`;
-            renderRerollCard();
-            return true;
-          }
-
-          if (targetScreen === 'ready' && state.currentTheme && state.roundQueue[state.currentSingerIndex]) {
-            enterSingerReadyBuffer();
-            return true;
-          }
-
-          if (targetScreen === 'active' && state.currentTheme && state.roundQueue[state.currentSingerIndex]) {
-            restoreActivePerformanceScreen();
-            return true;
-          }
-
-          if (targetScreen === 'voting' && state.currentTheme) {
-            enterVotingScreen({ preserveSelection: true });
-            return true;
-          }
-
-          if (targetScreen === 'roundWinner' && state.roundWinnerSnapshot) {
-            if (Date.now() >= state.transitionEndTime) {
-              startRoundReroll();
+          } else if (data.screen === 'ready') {
+            renderReadyScreen();
+            showScreen('ready');
+          } else if (data.screen === 'active') {
+            state.perfPaused = Boolean(data.perfPaused);
+            state.perfExpired = Boolean(data.perfExpired);
+            if (!state.perfPaused && !state.perfExpired && Number.isFinite(data.perfEndTime)) {
+              state.perfRemainingMs = Math.max(0, data.perfEndTime - Date.now());
+              state.perfEndTime = data.perfEndTime;
+              if (state.perfRemainingMs <= 0) {
+                state.perfExpired = true;
+              }
             } else {
-              resumeRoundWinnerIntermission();
+              state.perfRemainingMs = Number.isFinite(data.perfRemainingMs)
+                ? Math.max(0, Math.min(PERFORMANCE_DURATION_MS, data.perfRemainingMs))
+                : PERFORMANCE_DURATION_MS;
             }
-            return true;
+            renderActiveScreenUI();
+            showScreen('active');
+            if (!state.perfPaused && !state.perfExpired) {
+              startPerformanceTick();
+            }
+          } else if (data.screen === 'voting') {
+            renderVotingScreen();
+            showScreen('voting');
+          } else if (data.screen === 'roundWinner') {
+            const remaining = Number.isFinite(data.transitionEndTime)
+              ? data.transitionEndTime - Date.now()
+              : 0;
+            if (remaining <= 150) {
+              // Transition already finished while away — launch next round cleanly
+              startNextRoundThemeDraw();
+            } else {
+              renderRoundWinnerTransition(remaining);
+              showScreen('roundWinner');
+            }
+          } else if (data.screen === 'podium') {
+            renderPodiumScreen();
+            showScreen('podium');
           }
 
-          if (targetScreen === 'podium') {
-            enterPodiumScreen();
-            return true;
-          }
-
-          showScreen('setup');
-          return false;
+          return true;
         } catch (err) {
           showScreen('setup');
           return false;
@@ -993,56 +1269,65 @@
       }
 
       /* ===================================================================
-       * 8. SCREEN NAVIGATION & TIMER CLEANUP
+       * 10. TIMER CLEANUP & SCREEN ROUTING
        * =================================================================== */
       function stopAllTimers() {
-        if (state.transitionTickId) {
-          clearInterval(state.transitionTickId);
-          state.transitionTickId = null;
-        }
         if (state.perfTickId) {
           clearInterval(state.perfTickId);
           state.perfTickId = null;
         }
-      }
-
-      function showScreen(screenName) {
-        stopAllTimers();
-        state.screen = screenName;
-
-        Object.entries(els.screens).forEach(([key, el]) => {
-          if (key === screenName) {
-            el.classList.remove('hidden');
-            // Retrigger subtle entrance animation
-            el.classList.remove('screen-enter');
-            void el.offsetWidth;
-            el.classList.add('screen-enter');
-          } else {
-            el.classList.add('hidden');
-          }
-        });
-
-        // Toggle Menu exit button outside of setup screen
-        if (screenName === 'setup') {
-          els.btnExitGame.classList.add('hidden');
-          els.headerStatus.textContent = 'Session Setup';
-        } else {
-          els.btnExitGame.classList.remove('hidden');
+        if (state.transitionTickId) {
+          clearInterval(state.transitionTickId);
+          state.transitionTickId = null;
         }
       }
 
+      function showScreen(screenKey) {
+        state.screen = screenKey;
+        Object.entries(els.screens).forEach(([key, node]) => {
+          if (!node) return;
+          if (key === screenKey) {
+            node.classList.remove('hidden');
+            // Retrigger subtle entrance animation
+            node.classList.remove('screen-enter');
+            void node.offsetWidth;
+            node.classList.add('screen-enter');
+          } else {
+            node.classList.add('hidden');
+          }
+        });
+
+        // Show Menu button during active match screens
+        const isSetup = screenKey === 'setup';
+        els.btnExitGame.classList.toggle('hidden', isSetup);
+
+        // Update compact top header status
+        const statusLabels = {
+          setup: 'Session Setup',
+          reroll: `Round ${state.currentRound} of ${state.totalRounds} • Theme Draw`,
+          ready: `Round ${state.currentRound} of ${state.totalRounds} • Standby`,
+          active: `Round ${state.currentRound} of ${state.totalRounds} • On Stage`,
+          voting: `Round ${state.currentRound} of ${state.totalRounds} • Voting`,
+          roundWinner: `Round ${state.currentRound} Complete`,
+          podium: 'Final Podium',
+        };
+        els.headerStatus.textContent = statusLabels[screenKey] || 'Karaoke Host';
+
+        saveSessionState();
+      }
+
       /* ===================================================================
-       * 9. SETUP SCREEN LOGIC
+       * 11. SETUP SCREEN LOGIC & RENDERING
        * =================================================================== */
       function updateSetupPoolStats() {
         const pool = getActiveCategoryPool();
-        const usedIds = getUsedThemeIds();
-        const remaining = pool.filter((t) => !usedIds.includes(t.id)).length;
-        els.themePoolStats.textContent = `${remaining} of ${pool.length} fresh`;
+        const usedIds = new Set(getUsedThemeIds());
+        const remaining = pool.filter((t) => !usedIds.has(t.id)).length;
+        els.themePoolStats.textContent = `${remaining} / ${pool.length} fresh`;
         els.themeSourceBadge.textContent =
           state.themesSource === 'external'
             ? 'Loaded from /themes/*.json'
-            : `Starter library (${state.themes.length} themes)`;
+            : 'Built-in library • History saved locally';
       }
 
       function renderCategoryButtons() {
@@ -1050,10 +1335,10 @@
           const isSelected = btn.dataset.cat === state.selectedCategory;
           if (isSelected) {
             btn.className =
-              'cat-btn min-h-[52px] px-3 rounded-2xl font-extrabold text-sm border border-sky-400 bg-sky-400 text-black transition active:scale-95';
+              'cat-btn min-h-[52px] px-3 rounded-2xl font-extrabold text-sm border bg-sky-400 text-black border-sky-400 transition active:scale-95';
           } else {
             btn.className =
-              'cat-btn min-h-[52px] px-3 rounded-2xl font-bold text-sm border border-slate-700 bg-black text-slate-300 transition active:scale-95';
+              'cat-btn min-h-[52px] px-3 rounded-2xl font-bold text-sm border bg-black text-slate-300 border-slate-700 transition active:scale-95';
           }
         });
         updateSetupPoolStats();
@@ -1063,249 +1348,254 @@
         els.setupPlayerList.innerHTML = '';
 
         if (state.players.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'py-5 text-center text-sm text-slate-500 border border-dashed border-slate-800 rounded-2xl';
-          empty.textContent = 'No singers added yet. Add 2 or more to begin!';
-          els.setupPlayerList.appendChild(empty);
+          els.setupPlayerList.innerHTML = `
+            <div class="py-5 px-4 rounded-2xl border border-dashed border-slate-800 text-center text-sm text-slate-500">
+              No singers added yet. Type a name above or tap <span class="text-sky-400 font-semibold">+ Demo Crew</span>.
+            </div>
+          `;
         } else {
           state.players.forEach((player, idx) => {
             const row = document.createElement('div');
             row.className =
-              'flex items-center justify-between gap-3 px-4 min-h-[56px] rounded-2xl bg-black border border-slate-800';
-
-            const left = document.createElement('div');
-            left.className = 'flex items-center gap-3 min-w-0';
-
-            const num = document.createElement('span');
-            num.className = 'w-7 h-7 rounded-lg bg-stage-surface text-sky-400 text-xs font-extrabold flex items-center justify-center shrink-0';
-            num.textContent = String(idx + 1);
-
-            const nameSpan = document.createElement('span');
-            nameSpan.className = 'text-base font-bold text-white truncate';
-            nameSpan.textContent = player.name;
-
-            left.appendChild(num);
-            left.appendChild(nameSpan);
-
-            const removeBtn = document.createElement('button');
-            removeBtn.type = 'button';
-            removeBtn.setAttribute('aria-label', `Remove ${player.name}`);
-            removeBtn.className =
-              'w-11 h-11 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center font-bold text-lg active:scale-90 transition shrink-0';
-            removeBtn.textContent = '✕';
-            removeBtn.addEventListener('click', () => {
-              state.players = state.players.filter((p) => p.id !== player.id);
-              renderPlayerList();
-              saveSessionState();
-            });
-
-            row.appendChild(left);
-            row.appendChild(removeBtn);
+              'flex items-center justify-between gap-3 px-4 py-2.5 min-h-[54px] rounded-2xl bg-black border border-slate-800';
+            row.innerHTML = `
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-7 h-7 rounded-xl bg-stage-surface text-sky-400 text-xs font-extrabold flex items-center justify-center shrink-0">${idx + 1}</span>
+                <span class="font-bold text-base text-white truncate">${escapeHtml(player.name)}</span>
+              </div>
+              <button
+                type="button"
+                data-remove-id="${escapeHtml(player.id)}"
+                aria-label="Remove ${escapeHtml(player.name)}"
+                class="w-10 h-10 rounded-xl bg-stage-surface text-slate-400 hover:text-rose-400 flex items-center justify-center shrink-0 active:scale-90 transition"
+              >
+                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            `;
             els.setupPlayerList.appendChild(row);
           });
         }
 
-        // Enable start button once at least 2 singers are registered
+        // Enable Start CTA once at least 2 singers are in the lineup
         els.btnStartGame.disabled = state.players.length < 2;
       }
 
       function addPlayer(rawName) {
-        const cleanName = rawName.trim();
-        if (!cleanName) return;
+        const name = rawName.trim();
+        if (!name) return;
 
-        const duplicate = state.players.some(
-          (p) => p.name.toLowerCase() === cleanName.toLowerCase()
-        );
-        if (duplicate) {
-          showToast(`${cleanName} is already in the lineup!`);
+        const exists = state.players.some((p) => p.name.toLowerCase() === name.toLowerCase());
+        if (exists) {
+          showToast(`${name} is already on the list!`);
           return;
         }
 
         state.players.push({
-          id: `plr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name: cleanName,
+          id: generatePlayerId(),
+          name,
           wins: 0,
         });
+        playChime('tap');
+        renderPlayerList();
+        saveSessionState();
+      }
 
+      function removePlayer(id) {
+        state.players = state.players.filter((p) => p.id !== id);
         playChime('tap');
         renderPlayerList();
         saveSessionState();
       }
 
       /* ===================================================================
-       * 10. ROUND START: SHUFFLED QUEUE & UNTIMED THEME DECISION SCREEN
+       * 12. PER-ROUND SHUFFLE (GUARANTEED NO BACK-TO-BACK ACROSS ROUNDS)
        * =================================================================== */
-      /**
-       * Creates a freshly shuffled singer queue for the round using Fisher-Yates,
-       * ensuring the singer who ended Round N cannot start Round N+1 back-to-back.
-       */
       function shuffleRoundQueue() {
         const queue = [...state.players];
+
+        // Fisher-Yates unbiased shuffle
         for (let i = queue.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [queue[i], queue[j]] = [queue[j], queue[i]];
         }
+
+        // Strict cross-round guard: whoever finished Round N cannot start Round N+1
         if (
           queue.length > 1 &&
           state.lastRoundFinalSingerId &&
           queue[0].id === state.lastRoundFinalSingerId
         ) {
+          // Swap index 0 with a uniformly random position among the remaining singers
           const swapIdx = 1 + Math.floor(Math.random() * (queue.length - 1));
           [queue[0], queue[swapIdx]] = [queue[swapIdx], queue[0]];
         }
+
         state.roundQueue = queue;
         state.roundLastActualSingerId = null;
       }
 
-      function startRoundReroll() {
+      /* ===================================================================
+       * 13. GAME FLOW: START SESSION & UNTIMED THEME DRAW SCREEN
+       * =================================================================== */
+      function startSession() {
+        if (state.players.length < 2) {
+          showToast('Add at least 2 singers to begin.');
+          return;
+        }
+
+        stopAllTimers();
+        state.players.forEach((p) => { p.wins = 0; });
+        state.currentRound = 1;
         state.currentSingerIndex = 0;
+        state.roundHistory = [];
         state.roundWinnerSnapshot = null;
-        shuffleRoundQueue();
-        const drawn = drawNonRepeatingTheme();
-        if (!drawn) return;
+        state.lastRoundFinalSingerId = null;
+        state.roundLastActualSingerId = null;
+        state.votingSelectedIds.clear();
+        state.votingTieMode = false;
 
-        state.currentTheme = drawn;
-        showScreen('reroll');
-        els.headerStatus.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Theme Draw`;
-
-        renderRerollCard();
-        saveSessionState();
+        startNextRoundThemeDraw();
       }
 
-      function renderRerollCard() {
+      function startNextRoundThemeDraw() {
+        stopAllTimers();
+        shuffleRoundQueue();
+        state.currentSingerIndex = 0;
+        state.currentTheme = drawNonRepeatingTheme();
+        if (!state.currentTheme) return;
+
+        playChime('lock');
+        renderRerollScreen();
+        showScreen('reroll');
+      }
+
+      function renderRerollScreen() {
+        if (!state.currentTheme) return;
         els.rerollRoundBadge.textContent = `Round ${state.currentRound} of ${state.totalRounds}`;
-        els.rerollTypeBadge.textContent = state.currentTheme.type.toUpperCase();
+        els.rerollTypeBadge.textContent = capitalize(state.currentTheme.type);
         els.rerollThemeName.textContent = state.currentTheme.displayName;
       }
 
-      function handleRerollTap() {
-        playChime('tap');
+      function handleRerollTheme() {
         const previousId = state.currentTheme ? state.currentTheme.id : null;
-        const nextTheme = drawNonRepeatingTheme(previousId);
-        if (!nextTheme) return;
+        const freshTheme = drawNonRepeatingTheme(previousId);
+        if (!freshTheme) return;
 
-        state.currentTheme = nextTheme;
-        renderRerollCard();
+        state.currentTheme = freshTheme;
+        playChime('tap');
+        renderRerollScreen();
         saveSessionState();
       }
 
+      function handleSelectTheme() {
+        playChime('lock');
+        enterSingerReadyScreen();
+      }
+
       /* ===================================================================
-       * 11. SINGER READY BUFFER (PRE-PERFORMANCE STANDBY)
+       * 14. SINGER READY BUFFER SCREEN (PRE-PERFORMANCE STANDBY)
        * =================================================================== */
-      function enterSingerReadyBuffer() {
-        const singer = state.roundQueue[state.currentSingerIndex];
-        if (!singer) {
+      function enterSingerReadyScreen() {
+        stopAllTimers();
+        if (state.currentSingerIndex >= state.roundQueue.length) {
           enterVotingScreen();
           return;
         }
 
+        renderReadyScreen();
         showScreen('ready');
-        els.headerStatus.textContent = `Round ${state.currentRound} • Standby`;
+      }
+
+      function renderReadyScreen() {
+        const singer = state.roundQueue[state.currentSingerIndex];
+        if (!singer || !state.currentTheme) return;
 
         els.readyRoundLabel.textContent = `Round ${state.currentRound} of ${state.totalRounds}`;
-        els.readyThemeType.textContent = state.currentTheme.type.toUpperCase();
+        els.readyThemeType.textContent = capitalize(state.currentTheme.type);
         els.readyThemeName.textContent = state.currentTheme.displayName;
         els.readyQueueBadge.textContent = `Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length} • Cue Track`;
         els.readySingerName.textContent = singer.name;
-        saveSessionState();
+
+        const nextSinger = state.roundQueue[state.currentSingerIndex + 1];
+        if (nextSinger) {
+          els.readyOnDeck.textContent = `On Deck Next: ${nextSinger.name}`;
+          els.readyOnDeck.classList.remove('hidden');
+        } else {
+          els.readyOnDeck.classList.add('hidden');
+        }
+      }
+
+      function handleSkipSinger() {
+        playChime('tap');
+        state.currentSingerIndex += 1;
+        if (state.currentSingerIndex >= state.roundQueue.length) {
+          enterVotingScreen();
+        } else {
+          enterSingerReadyScreen();
+        }
       }
 
       /* ===================================================================
-       * 12. ACTIVE PERFORMANCE SCREEN (GIANT TIMER + LEFT SWIPE)
+       * 15. ACTIVE PERFORMANCE SCREEN (2-MINUTE TIMER + SWIPE LEFT)
        * =================================================================== */
-      function formatMMSS(ms) {
-        const totalSec = Math.ceil(Math.max(0, ms) / 1000);
-        const mins = Math.floor(totalSec / 60);
-        const secs = totalSec % 60;
-        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-      }
-
-      function startActivePerformance() {
-        const singer = state.roundQueue[state.currentSingerIndex];
-        if (!singer) return;
-
-        state.roundLastActualSingerId = singer.id;
-        showScreen('active');
-        playChime('start');
-        els.headerStatus.textContent = `Round ${state.currentRound} • Performing`;
-
-        // Populate high-contrast stage details
-        els.activeQueueMeta.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length}`;
-        els.activeSingerName.textContent = singer.name;
-        els.activeThemeName.textContent = state.currentTheme.displayName;
-
-        // Contextual Next button label
-        const isLastSinger = state.currentSingerIndex >= state.roundQueue.length - 1;
-        els.btnActiveNextLabel.textContent = isLastSinger ? 'Go to Voting' : 'Next Singer';
-
-        // Initialize 2-minute countdown synchronously
-        state.perfRemainingMs = PERFORMANCE_DURATION_MS;
-        state.perfPaused = false;
-        state.perfExpired = false;
-        state.perfEndTime = Date.now() + state.perfRemainingMs;
-
-        els.btnTimerPad.classList.remove('timer-expired');
-        renderPerformanceTimerUI();
-        startPerfInterval();
-        saveSessionState();
-      }
-
-      function restoreActivePerformanceScreen() {
+      function enterActivePerformanceScreen() {
+        stopAllTimers();
         const singer = state.roundQueue[state.currentSingerIndex];
         if (!singer) {
           enterVotingScreen();
           return;
         }
 
+        // Record who actually took the stage last in this round
+        state.roundLastActualSingerId = singer.id;
+
+        state.perfRemainingMs = PERFORMANCE_DURATION_MS;
+        state.perfEndTime = Date.now() + PERFORMANCE_DURATION_MS;
+        state.perfPaused = false;
+        state.perfExpired = false;
+
+        playChime('start');
+        renderActiveScreenUI();
         showScreen('active');
-        els.headerStatus.textContent = `Round ${state.currentRound} • Performing`;
+        startPerformanceTick();
+      }
+
+      function renderActiveScreenUI() {
+        const singer = state.roundQueue[state.currentSingerIndex];
+        if (!singer || !state.currentTheme) return;
+
+        const isLastSinger = state.currentSingerIndex >= state.roundQueue.length - 1;
         els.activeQueueMeta.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length}`;
         els.activeSingerName.textContent = singer.name;
         els.activeThemeName.textContent = state.currentTheme.displayName;
-
-        const isLastSinger = state.currentSingerIndex >= state.roundQueue.length - 1;
         els.btnActiveNextLabel.textContent = isLastSinger ? 'Go to Voting' : 'Next Singer';
 
-        if (!state.perfPaused && !state.perfExpired) {
+        renderPerformanceTimerUI();
+      }
+
+      function startPerformanceTick() {
+        if (state.perfTickId) clearInterval(state.perfTickId);
+        state.perfTickId = setInterval(() => {
+          if (state.perfPaused || state.perfExpired) return;
+
           state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
           if (state.perfRemainingMs <= 0) {
+            state.perfRemainingMs = 0;
             state.perfExpired = true;
-            state.perfPaused = true;
-          }
-        }
-
-        els.btnTimerPad.classList.remove('timer-expired');
-        renderPerformanceTimerUI();
-        if (!state.perfPaused && !state.perfExpired) {
-          startPerfInterval();
-        }
-      }
-
-      function startPerfInterval() {
-        if (state.perfTickId) clearInterval(state.perfTickId);
-
-        state.perfTickId = setInterval(() => {
-          if (state.perfPaused) return;
-
-          state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
-          renderPerformanceTimerUI();
-
-          if (state.perfRemainingMs <= 0 && !state.perfExpired) {
-            state.perfExpired = true;
-            state.perfPaused = true;
             clearInterval(state.perfTickId);
             state.perfTickId = null;
             playChime('timeup');
-            renderPerformanceTimerUI();
             saveSessionState();
           }
+          renderPerformanceTimerUI();
         }, 120);
       }
 
-      function togglePerformanceTimer() {
+      function togglePerformancePause() {
         if (state.perfExpired) {
-          // Tapping expired timer reminds host to advance
-          showToast('Time is up! Tap Next or swipe left to continue.');
+          showToast('Time is up! Swipe left or tap Next.');
           return;
         }
 
@@ -1313,743 +1603,460 @@
         if (state.perfPaused) {
           state.perfPaused = false;
           state.perfEndTime = Date.now() + state.perfRemainingMs;
-          startPerfInterval();
+          startPerformanceTick();
         } else {
-          state.perfPaused = true;
           state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
+          state.perfPaused = true;
           if (state.perfTickId) {
             clearInterval(state.perfTickId);
             state.perfTickId = null;
           }
         }
+
         renderPerformanceTimerUI();
         saveSessionState();
-      }
-
-        // Enable start button once at least 2 singers are registered
-        els.btnStartGame.disabled = state.players.length < 2;
-      }
-
-      function addPlayer(rawName) {
-        const cleanName = rawName.trim();
-        if (!cleanName) return;
-
-        const duplicate = state.players.some(
-          (p) => p.name.toLowerCase() === cleanName.toLowerCase()
-        );
-        if (duplicate) {
-          showToast(`${cleanName} is already in the lineup!`);
-          return;
-        }
-
-        state.players.push({
-          id: `plr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name: cleanName,
-          wins: 0,
-        });
-
-        playChime('tap');
-        renderPlayerList();
-      }
-
-      /* ===================================================================
-       * 10. ROUND START: THEME DRAW & 10-SECOND REROLL WINDOW
-       * =================================================================== */
-      /**
-       * Creates a freshly shuffled singer queue for the round using Fisher-Yates,
-       * avoiding repeating the previous round's opening singer when possible.
-       */
-      function shuffleRoundQueue() {
-        const queue = [...state.players];
-        for (let i = queue.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [queue[i], queue[j]] = [queue[j], queue[i]];
-        }
-        if (queue.length > 1 && state.lastFirstSingerId && queue[0].id === state.lastFirstSingerId) {
-          const swapIdx = 1 + Math.floor(Math.random() * (queue.length - 1));
-          [queue[0], queue[swapIdx]] = [queue[swapIdx], queue[0]];
-        }
-        state.roundQueue = queue;
-        state.lastFirstSingerId = queue.length > 0 ? queue[0].id : null;
-      }
-
-      function startRoundReroll() {
-        state.currentSingerIndex = 0;
-        shuffleRoundQueue();
-        const drawn = drawNonRepeatingTheme();
-        if (!drawn) return;
-
-        state.currentTheme = drawn;
-        showScreen('reroll');
-        els.headerStatus.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Theme Draw`;
-
-        // Ensure reroll button is mounted/visible at start of window
-        els.btnRerollTheme.classList.remove('hidden');
-        renderRerollCard();
-        beginRerollCountdown();
-      }
-
-      function renderRerollCard() {
-        els.rerollRoundBadge.textContent = `Round ${state.currentRound} of ${state.totalRounds}`;
-        els.rerollTypeBadge.textContent = state.currentTheme.type.toUpperCase();
-        els.rerollThemeName.textContent = state.currentTheme.displayName;
-      }
-
-      function beginRerollCountdown() {
-        if (state.rerollTickId) clearInterval(state.rerollTickId);
-
-        state.rerollEndTime = Date.now() + REROLL_DURATION_MS;
-        updateRerollProgress();
-
-        state.rerollTickId = setInterval(() => {
-          const remaining = Math.max(0, state.rerollEndTime - Date.now());
-          updateRerollProgress();
-
-          if (remaining <= 0) {
-            clearInterval(state.rerollTickId);
-            state.rerollTickId = null;
-            // Permanently unmount Reroll button at 0s and advance to Singer Ready Buffer
-            els.btnRerollTheme.classList.add('hidden');
-            playChime('lock');
-            enterSingerReadyBuffer();
-          }
-        }, 80);
-      }
-
-      function updateRerollProgress() {
-        const remainingMs = Math.max(0, state.rerollEndTime - Date.now());
-        const remainingSec = Math.ceil(remainingMs / 1000);
-        const pct = (remainingMs / REROLL_DURATION_MS) * 100;
-
-        els.rerollCountdownText.textContent = `${remainingSec}s`;
-        els.rerollProgressBar.style.width = `${pct}%`;
-      }
-
-      function handleRerollTap() {
-        playChime('tap');
-        const previousId = state.currentTheme ? state.currentTheme.id : null;
-        const nextTheme = drawNonRepeatingTheme(previousId);
-        if (!nextTheme) return;
-
-        state.currentTheme = nextTheme;
-        renderRerollCard();
-        beginRerollCountdown();
-      }
-
-      /* ===================================================================
-       * 11. SINGER READY BUFFER (PRE-PERFORMANCE STANDBY)
-       * =================================================================== */
-      function enterSingerReadyBuffer() {
-        const singer = state.roundQueue[state.currentSingerIndex];
-        if (!singer) {
-          enterVotingScreen();
-          return;
-        }
-
-        showScreen('ready');
-        els.headerStatus.textContent = `Round ${state.currentRound} • Standby`;
-
-        els.readyRoundLabel.textContent = `Round ${state.currentRound} of ${state.totalRounds}`;
-        els.readyThemeType.textContent = state.currentTheme.type.toUpperCase();
-        els.readyThemeName.textContent = state.currentTheme.displayName;
-        els.readyQueueBadge.textContent = `Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length} • Cue Track`;
-        els.readySingerName.textContent = singer.name;
-      }
-
-      /* ===================================================================
-       * 12. ACTIVE PERFORMANCE SCREEN (GIANT TIMER + LEFT SWIPE)
-       * =================================================================== */
-      function formatMMSS(ms) {
-        const totalSec = Math.ceil(Math.max(0, ms) / 1000);
-        const mins = Math.floor(totalSec / 60);
-        const secs = totalSec % 60;
-        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-      }
-
-      function startActivePerformance() {
-        const singer = state.roundQueue[state.currentSingerIndex];
-        if (!singer) return;
-
-        showScreen('active');
-        playChime('start');
-        els.headerStatus.textContent = `Round ${state.currentRound} • Performing`;
-
-        // Populate high-contrast stage details
-        els.activeQueueMeta.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length}`;
-        els.activeSingerName.textContent = singer.name;
-        els.activeThemeName.textContent = state.currentTheme.displayName;
-
-        // Contextual Next button label
-        const isLastSinger = state.currentSingerIndex >= state.roundQueue.length - 1;
-        els.btnActiveNextLabel.textContent = isLastSinger ? 'Go to Voting' : 'Next Singer';
-
-        // Initialize 2-minute countdown synchronously
-        state.perfRemainingMs = PERFORMANCE_DURATION_MS;
-        state.perfPaused = false;
-        state.perfExpired = false;
-        state.perfEndTime = Date.now() + state.perfRemainingMs;
-
-        els.btnTimerPad.classList.remove('timer-expired');
-        renderPerformanceTimerUI();
-        startPerfInterval();
-      }
-
-      function startPerfInterval() {
-        if (state.perfTickId) clearInterval(state.perfTickId);
-
-        state.perfTickId = setInterval(() => {
-          if (state.perfPaused) return;
-
-          state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
-          renderPerformanceTimerUI();
-
-          if (state.perfRemainingMs <= 0 && !state.perfExpired) {
-            state.perfExpired = true;
-            state.perfPaused = true;
-            clearInterval(state.perfTickId);
-            state.perfTickId = null;
-            playChime('timeup');
-            renderPerformanceTimerUI();
-          }
-        }, 120);
-      }
-
-      function togglePerformanceTimer() {
-        if (state.perfExpired) {
-          // Tapping expired timer restarts a fresh 30s encore or reminds host to advance
-          showToast('Time is up! Tap Next or swipe left to continue.');
-          return;
-        }
-
-        playChime('tap');
-        if (state.perfPaused) {
-          state.perfPaused = false;
-          state.perfEndTime = Date.now() + state.perfRemainingMs;
-          startPerfInterval();
-        } else {
-          state.perfPaused = true;
-          state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
-          if (state.perfTickId) {
-            clearInterval(state.perfTickId);
-            state.perfTickId = null;
-          }
-        }
-        renderPerformanceTimerUI();
       }
 
       function renderPerformanceTimerUI() {
-        els.activeTimerDigits.textContent = formatMMSS(state.perfRemainingMs);
-        const pct = (state.perfRemainingMs / PERFORMANCE_DURATION_MS) * 100;
+        els.activeTimerDigits.textContent = formatClock(state.perfRemainingMs);
+        const pct = Math.max(0, Math.min(100, (state.perfRemainingMs / PERFORMANCE_DURATION_MS) * 100));
         els.activeTimerBar.style.width = `${pct}%`;
 
+        els.btnTimerPad.classList.remove('timer-expired', 'border-amber-400', 'border-slate-700', 'border-rose-500');
+        els.activeTimerBar.classList.remove('bg-sky-400', 'bg-amber-400', 'bg-rose-500');
+
         if (state.perfExpired) {
-          els.btnTimerPad.classList.add('timer-expired');
-          els.activeTimerStatus.textContent = 'Time Up!';
-          els.activeTimerStatus.className = 'px-4 py-1 rounded-full bg-rose-500/20 text-rose-400 text-xs font-extrabold uppercase tracking-widest';
-          els.activeTimerDigits.className = 'stage-timer-digits font-black text-rose-400';
-          els.activeTimerBar.className = 'absolute bottom-0 left-0 h-2.5 bg-rose-500 transition-all duration-150';
+          els.btnTimerPad.classList.add('timer-expired', 'border-rose-500');
+          els.activeTimerBar.classList.add('bg-rose-500');
+          els.activeTimerStatus.textContent = "Time's Up!";
+          els.activeTimerStatus.className =
+            'px-4 py-1 rounded-full bg-rose-500/20 text-rose-300 text-xs font-extrabold uppercase tracking-widest';
           els.activeTimerSubhint.textContent = 'Swipe left or tap Next to continue';
         } else if (state.perfPaused) {
-          els.btnTimerPad.classList.remove('timer-expired');
+          els.btnTimerPad.classList.add('border-amber-400');
+          els.activeTimerBar.classList.add('bg-amber-400');
           els.activeTimerStatus.textContent = 'Paused • Tap to Resume';
-          els.activeTimerStatus.className = 'px-4 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-extrabold uppercase tracking-widest';
-          els.activeTimerDigits.className = 'stage-timer-digits font-black text-amber-300';
-          els.activeTimerBar.className = 'absolute bottom-0 left-0 h-2.5 bg-amber-400 transition-all duration-150';
-          els.activeTimerSubhint.textContent = 'Countdown paused';
+          els.activeTimerStatus.className =
+            'px-4 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-extrabold uppercase tracking-widest';
+          els.activeTimerSubhint.textContent = 'Tap anywhere in box to resume';
         } else {
-          els.btnTimerPad.classList.remove('timer-expired');
-          const isLow = state.perfRemainingMs <= 15000;
-          els.activeTimerStatus.textContent = isLow ? 'Final 15 Seconds!' : 'Live • Tap to Pause';
-          els.activeTimerStatus.className = isLow
-            ? 'px-4 py-1 rounded-full bg-rose-500/20 text-rose-300 text-xs font-extrabold uppercase tracking-widest'
-            : 'px-4 py-1 rounded-full bg-sky-400/15 text-sky-300 text-xs font-extrabold uppercase tracking-widest';
-          els.activeTimerDigits.className = isLow
-            ? 'stage-timer-digits font-black text-rose-300'
-            : 'stage-timer-digits font-black text-white';
-          els.activeTimerBar.className = isLow
-            ? 'absolute bottom-0 left-0 h-2.5 bg-rose-500 transition-all duration-150'
-            : 'absolute bottom-0 left-0 h-2.5 bg-sky-400 transition-all duration-150';
+          els.btnTimerPad.classList.add('border-slate-700');
+          els.activeTimerBar.classList.add(pct <= 20 ? 'bg-amber-400' : 'bg-sky-400');
+          els.activeTimerStatus.textContent = 'Live • Tap to Pause';
+          els.activeTimerStatus.className =
+            'px-4 py-1 rounded-full bg-sky-400/15 text-sky-300 text-xs font-extrabold uppercase tracking-widest';
           els.activeTimerSubhint.textContent = 'Giant touch target — tap anywhere in box';
         }
       }
 
-      function advanceFromActivePerformance() {
+      function advanceFromPerformance() {
+        stopAllTimers();
         playChime('tap');
-        if (state.currentSingerIndex < state.roundQueue.length - 1) {
-          state.currentSingerIndex += 1;
-          enterSingerReadyBuffer();
-        } else {
+        state.currentSingerIndex += 1;
+
+        if (state.currentSingerIndex >= state.roundQueue.length) {
           enterVotingScreen();
+        } else {
+          enterSingerReadyScreen();
         }
       }
 
       /* ===================================================================
-       * TAC-02: TOUCH SWIPE GESTURE LISTENER (Active Screen -> Next/Voting)
+       * 16. VOTING SCREEN (TWO-STEP CONFIRMATION + TIE SUPPORT)
        * =================================================================== */
-      let touchStartX = 0;
-      let touchStartY = 0;
-      let swipeJustTriggered = false;
+      function enterVotingScreen() {
+        stopAllTimers();
 
-      els.screens.active.addEventListener(
-        'touchstart',
-        (e) => {
-          if (!e.touches || e.touches.length !== 1) return;
-          touchStartX = e.touches[0].clientX;
-          touchStartY = e.touches[0].clientY;
-          swipeJustTriggered = false;
-        },
-        { passive: true }
-      );
+        // Lock in who finished this round for the next round's no-back-to-back guard
+        const fallbackFinalSinger = state.roundQueue[state.roundQueue.length - 1];
+        state.lastRoundFinalSingerId =
+          state.roundLastActualSingerId || (fallbackFinalSinger ? fallbackFinalSinger.id : null);
 
-      els.screens.active.addEventListener(
-        'touchend',
-        (e) => {
-          if (state.screen !== 'active' || !e.changedTouches || e.changedTouches.length === 0) return;
-          const endX = e.changedTouches[0].clientX;
-          const endY = e.changedTouches[0].clientY;
+        state.votingSelectedIds.clear();
+        state.votingTieMode = false;
 
-          const deltaX = touchStartX - endX;
-          const deltaY = Math.abs(touchStartY - endY);
-
-          // Left swipe > 75px within safe vertical drift triggers advance
-          if (deltaX > SWIPE_THRESHOLD_PX && deltaY < SWIPE_MAX_VERTICAL_PX) {
-            swipeJustTriggered = true;
-            e.preventDefault();
-            advanceFromActivePerformance();
-          }
-        },
-        { passive: false }
-      );
-
-      /* ===================================================================
-       * 13. VOTING SCREEN (TWO-STEP CONFIRMATION + JOINT WINNER TIE MODE)
-       * =================================================================== */
-      function enterVotingScreen(options = {}) {
-        const { preserveSelection = false } = options;
-
-        if (!preserveSelection) {
-          // Record who ended this round so they cannot open the next round back-to-back
-          const fallbackLastId =
-            state.roundQueue.length > 0
-              ? state.roundQueue[state.roundQueue.length - 1].id
-              : null;
-          state.lastRoundFinalSingerId = state.roundLastActualSingerId || fallbackLastId;
-          state.votingSelectedIds = new Set();
-          state.votingTieMode = false;
-        }
-
+        renderVotingScreen();
         showScreen('voting');
-        els.headerStatus.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Voting`;
-
-        els.votingRoundBadge.textContent = `Round ${state.currentRound} of ${state.totalRounds} Voting`;
-        els.votingThemeRecap.textContent = `Theme: ${state.currentTheme.displayName}`;
-        renderTieModeUI();
-        renderVotingList();
-        saveSessionState();
       }
 
-      function renderTieModeUI() {
+      function renderVotingScreen() {
+        els.votingRoundBadge.textContent = `Round ${state.currentRound} of ${state.totalRounds} Voting`;
+        els.votingThemeRecap.textContent = state.currentTheme
+          ? `Theme: ${state.currentTheme.displayName}`
+          : '';
+
+        // Update tie-mode switch visuals
         if (state.votingTieMode) {
-          els.tieModePill.textContent = 'On • Multi-Select';
-          els.tieModePill.className = 'px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-amber-400 text-black';
-          els.btnToggleTieMode.className = 'w-full min-h-[48px] px-4 rounded-2xl bg-amber-400/10 border border-amber-400/50 flex items-center justify-between active:scale-[0.99] transition';
+          els.tieModePill.textContent = 'On';
+          els.tieModePill.className =
+            'px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-amber-400 text-black';
         } else {
           els.tieModePill.textContent = 'Off';
-          els.tieModePill.className = 'px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-slate-800 text-slate-400';
-          els.btnToggleTieMode.className = 'w-full min-h-[48px] px-4 rounded-2xl bg-stage-surface border border-stage-border flex items-center justify-between active:scale-[0.99] transition';
+          els.tieModePill.className =
+            'px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-slate-800 text-slate-400';
         }
-      }
 
-      function renderVotingList() {
+        // Render full-width performer rows (min 64px height)
         els.votingList.innerHTML = '';
-
         state.players.forEach((player) => {
           const isSelected = state.votingSelectedIds.has(player.id);
           const btn = document.createElement('button');
           btn.type = 'button';
-
-          // Minimum 68px height (> 56px requirement) with inverted high-contrast active state
+          btn.dataset.playerId = player.id;
           btn.className = isSelected
-            ? 'w-full min-h-[68px] px-5 rounded-2xl bg-sky-400 text-black border-2 border-white flex items-center justify-between gap-3 shadow-lg shadow-sky-400/20 active:scale-[0.99] transition'
-            : 'w-full min-h-[68px] px-5 rounded-2xl bg-stage-surface text-white border-2 border-slate-800 flex items-center justify-between gap-3 active:scale-[0.99] transition';
+            ? 'vote-row w-full min-h-[68px] px-5 py-3 rounded-2xl bg-sky-400 text-black border-2 border-sky-300 flex items-center justify-between gap-3 shadow-lg shadow-sky-400/20 active:scale-[0.99] transition'
+            : 'vote-row w-full min-h-[68px] px-5 py-3 rounded-2xl bg-stage-surface text-white border-2 border-stage-border flex items-center justify-between gap-3 active:scale-[0.99] transition';
 
-          const left = document.createElement('div');
-          left.className = 'flex flex-col items-start min-w-0 text-left';
-
-          const name = document.createElement('span');
-          name.className = 'text-xl font-black truncate max-w-full';
-          name.textContent = player.name;
-
-          const sub = document.createElement('span');
-          sub.className = isSelected ? 'text-xs font-bold text-black/75' : 'text-xs font-semibold text-slate-400';
-          sub.textContent = `${player.wins} ${player.wins === 1 ? 'win' : 'wins'} so far`;
-
-          left.appendChild(name);
-          left.appendChild(sub);
-
-          const checkBadge = document.createElement('div');
-          checkBadge.className = isSelected
-            ? 'w-9 h-9 rounded-full bg-black text-sky-400 flex items-center justify-center font-black text-lg shrink-0'
-            : 'w-9 h-9 rounded-full bg-black/50 border border-slate-700 text-transparent flex items-center justify-center shrink-0';
-          checkBadge.textContent = '✓';
-
-          btn.appendChild(left);
-          btn.appendChild(checkBadge);
-
-          btn.addEventListener('click', () => {
-            playChime('tap');
-            if (state.votingTieMode) {
-              if (state.votingSelectedIds.has(player.id)) {
-                state.votingSelectedIds.delete(player.id);
-              } else {
-                state.votingSelectedIds.add(player.id);
-              }
-            } else {
-              // Single-select mode protects against stray multi-taps
-              if (state.votingSelectedIds.has(player.id)) {
-                state.votingSelectedIds.clear();
-              } else {
-                state.votingSelectedIds.clear();
-                state.votingSelectedIds.add(player.id);
-              }
-            }
-            renderVotingList();
-            saveSessionState();
-          });
+          btn.innerHTML = `
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                isSelected ? 'bg-black text-sky-400' : 'bg-black/60 border border-slate-700 text-transparent'
+              }">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                </svg>
+              </div>
+              <span class="text-xl font-black truncate">${escapeHtml(player.name)}</span>
+            </div>
+            <span class="text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full shrink-0 ${
+              isSelected ? 'bg-black/15 text-black' : 'bg-black/60 text-slate-400'
+            }">
+              ${player.wins} ${player.wins === 1 ? 'win' : 'wins'}
+            </span>
+          `;
 
           els.votingList.appendChild(btn);
         });
 
-        updateVoteConfirmationBar();
+        updateConfirmVoteButton();
       }
 
-      function updateVoteConfirmationBar() {
+      function updateConfirmVoteButton() {
         const selectedPlayers = state.players.filter((p) => state.votingSelectedIds.has(p.id));
-
         if (selectedPlayers.length === 0) {
           els.btnConfirmVote.disabled = true;
           els.btnConfirmVote.textContent = 'Select a Winner Above';
         } else if (selectedPlayers.length === 1) {
           els.btnConfirmVote.disabled = false;
           els.btnConfirmVote.textContent = `${selectedPlayers[0].name} Wins`;
+        } else if (selectedPlayers.length === 2) {
+          els.btnConfirmVote.disabled = false;
+          els.btnConfirmVote.textContent = `${selectedPlayers[0].name} & ${selectedPlayers[1].name} Tie`;
         } else {
           els.btnConfirmVote.disabled = false;
-          const names = selectedPlayers.map((p) => p.name).join(' & ');
-          els.btnConfirmVote.textContent = `${names} Win (Tie)`;
+          els.btnConfirmVote.textContent = `Confirm ${selectedPlayers.length} Joint Winners`;
         }
       }
 
-      function confirmRoundVote() {
-        if (state.screen !== 'voting') return;
-        const selectedPlayers = state.players.filter((p) => state.votingSelectedIds.has(p.id));
-        if (selectedPlayers.length === 0) return;
+      function handleSelectVoteRow(playerId) {
+        playChime('tap');
+        if (state.votingTieMode) {
+          if (state.votingSelectedIds.has(playerId)) {
+            state.votingSelectedIds.delete(playerId);
+          } else {
+            state.votingSelectedIds.add(playerId);
+          }
+        } else {
+          if (state.votingSelectedIds.has(playerId) && state.votingSelectedIds.size === 1) {
+            state.votingSelectedIds.clear();
+          } else {
+            state.votingSelectedIds.clear();
+            state.votingSelectedIds.add(playerId);
+          }
+        }
+        renderVotingScreen();
+        saveSessionState();
+      }
 
-        // Award 1 win to each selected round winner (supports joint round winners)
-        selectedPlayers.forEach((p) => {
-          p.wins += 1;
-        });
+      function handleToggleTieMode() {
+        playChime('tap');
+        state.votingTieMode = !state.votingTieMode;
+        if (!state.votingTieMode && state.votingSelectedIds.size > 1) {
+          const first = Array.from(state.votingSelectedIds)[0];
+          state.votingSelectedIds.clear();
+          state.votingSelectedIds.add(first);
+        }
+        renderVotingScreen();
+        saveSessionState();
+      }
+
+      function handleConfirmVote() {
+        const winners = state.players.filter((p) => state.votingSelectedIds.has(p.id));
+        if (winners.length === 0) return;
+
+        winners.forEach((p) => { p.wins += 1; });
+        const winnerNames = winners.map((p) => p.name);
 
         state.roundHistory.push({
           round: state.currentRound,
-          theme: state.currentTheme.displayName,
-          winners: selectedPlayers.map((p) => p.name),
+          theme: state.currentTheme ? state.currentTheme.displayName : 'Unknown Theme',
+          winners: winnerNames,
         });
 
         playChime('win');
 
-        if (state.currentRound < state.totalRounds) {
-          enterRoundWinnerIntermission(selectedPlayers);
+        if (state.currentRound >= state.totalRounds) {
+          // Final round finished -> Final Podium
+          renderPodiumScreen();
+          showScreen('podium');
         } else {
-          enterPodiumScreen();
+          // Show brief 3-second Round Winner celebration before next round's theme draw
+          state.roundWinnerSnapshot = {
+            completedRound: state.currentRound,
+            winnerNames,
+            themeName: state.currentTheme ? state.currentTheme.displayName : '',
+            isTie: winnerNames.length > 1,
+          };
+          state.currentRound += 1;
+          renderRoundWinnerTransition(ROUND_TRANSITION_DELAY_MS);
+          showScreen('roundWinner');
         }
       }
 
-      /**
-       * Shows a brief celebratory pause confirming the round winner(s)
-       * before advancing to the next round's theme selection screen.
-       */
-      function enterRoundWinnerIntermission(selectedPlayers) {
-        const completedRound = state.currentRound;
-        const nextRound = completedRound + 1;
-        state.currentRound = nextRound;
-
-        state.roundWinnerSnapshot = {
-          completedRound,
-          winnerNames: selectedPlayers.map((p) => p.name).join(' & '),
-          themeName: state.currentTheme.displayName,
-          isTie: selectedPlayers.length > 1,
-        };
-        state.transitionEndTime = Date.now() + ROUND_TRANSITION_DELAY_MS;
-
-        resumeRoundWinnerIntermission();
-        saveSessionState();
-      }
-
-      function resumeRoundWinnerIntermission() {
+      /* ===================================================================
+       * 17. ROUND WINNER INTERMISSION (3-SECOND DELAY BEFORE NEXT DRAW)
+       * =================================================================== */
+      function renderRoundWinnerTransition(durationMs) {
+        stopAllTimers();
         const snap = state.roundWinnerSnapshot;
         if (!snap) {
-          startRoundReroll();
+          startNextRoundThemeDraw();
           return;
         }
-
-        showScreen('roundWinner');
-        els.headerStatus.textContent = `Round ${snap.completedRound} Complete`;
 
         els.roundWinnerBadge.textContent = snap.isTie
           ? `Round ${snap.completedRound} Joint Winners`
           : `Round ${snap.completedRound} Winner`;
-        els.roundWinnerNames.textContent = snap.winnerNames;
+        els.roundWinnerNames.textContent = snap.winnerNames.join(' & ');
         els.roundWinnerTheme.textContent = snap.themeName;
-        els.roundTransitionLabel.textContent = `Drawing Round ${state.currentRound} Theme`;
+        els.roundTransitionLabel.textContent = `Round ${state.currentRound} Theme Draw`;
 
+        state.transitionEndTime = Date.now() + durationMs;
         updateRoundTransitionProgress();
 
         state.transitionTickId = setInterval(() => {
-          const remaining = Math.max(0, state.transitionEndTime - Date.now());
-          updateRoundTransitionProgress();
-
+          const remaining = state.transitionEndTime - Date.now();
           if (remaining <= 0) {
-            clearInterval(state.transitionTickId);
-            state.transitionTickId = null;
-            startRoundReroll();
+            stopAllTimers();
+            startNextRoundThemeDraw();
+          } else {
+            updateRoundTransitionProgress();
           }
         }, 60);
       }
 
       function updateRoundTransitionProgress() {
-        const remainingMs = Math.max(0, state.transitionEndTime - Date.now());
-        const remainingSec = Math.ceil(remainingMs / 1000);
-        const pct = (remainingMs / ROUND_TRANSITION_DELAY_MS) * 100;
-
-        els.roundTransitionCountdown.textContent = `${remainingSec}s`;
+        const remaining = Math.max(0, state.transitionEndTime - Date.now());
+        const secs = Math.max(1, Math.ceil(remaining / 1000));
+        const pct = Math.max(0, Math.min(100, (remaining / ROUND_TRANSITION_DELAY_MS) * 100));
+        els.roundTransitionCountdown.textContent = `${secs}s`;
         els.roundTransitionBar.style.width = `${pct}%`;
       }
 
       /* ===================================================================
-       * 14. FINAL PODIUM SCREEN & TAC-05 WEB SHARE + CLIPBOARD FALLBACK
+       * 18. FINAL PODIUM SCREEN & TAC-05 WEB SHARE / CLIPBOARD FALLBACK
        * =================================================================== */
-      function enterPodiumScreen() {
-        showScreen('podium');
-        els.headerStatus.textContent = 'Final Podium';
-
-        // Sort players by total wins descending
-        const sorted = [...state.players].sort((a, b) => b.wins - a.wins);
-        const topScore = sorted.length > 0 ? sorted[0].wins : 0;
-        const winners = sorted.filter((p) => p.wins === topScore);
-        const totalVotesCast = state.players.reduce((sum, p) => sum + p.wins, 0);
-
-        // Headline adjusts for solo vs joint champions
-        els.podiumHeadline.textContent =
-          winners.length > 1 ? 'Joint Champions!' : 'Champion Crowned!';
-        els.podiumTotalVotes.textContent = `${totalVotesCast} ${totalVotesCast === 1 ? 'Vote' : 'Votes'} Cast`;
-
-        // Joint Winner Presentation: split top block horizontally into dual/multi columns
-        els.podiumWinnersGrid.innerHTML = '';
-        els.podiumWinnersGrid.className =
-          winners.length > 1 ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3';
-
-        winners.forEach((winner) => {
-          const card = document.createElement('div');
-          card.className =
-            'rounded-3xl bg-gradient-to-b from-amber-400/20 to-stage-surface border-2 border-amber-400 p-5 flex flex-col items-center justify-center text-center gap-2 shadow-lg shadow-amber-400/10';
-
-          const badge = document.createElement('div');
-          badge.className =
-            'px-3 py-1 rounded-full bg-amber-400 text-black text-xs font-black uppercase tracking-widest';
-          badge.textContent = winners.length > 1 ? '👑 1st Place (Tie)' : '👑 1st Place';
-
-          const name = document.createElement('div');
-          name.className =
-            winners.length > 1
-              ? 'text-2xl sm:text-3xl font-black text-white break-words w-full'
-              : 'text-4xl sm:text-5xl font-black text-white break-words w-full';
-          name.textContent = winner.name;
-
-          const score = document.createElement('div');
-          score.className = 'text-sm font-extrabold text-amber-300';
-          score.textContent = `${winner.wins} ${winner.wins === 1 ? 'Round Win' : 'Round Wins'}`;
-
-          card.appendChild(badge);
-          card.appendChild(name);
-          card.appendChild(score);
-          els.podiumWinnersGrid.appendChild(card);
+      function getSortedStandings() {
+        return [...state.players].sort((a, b) => {
+          if (b.wins !== a.wins) return b.wins - a.wins;
+          return a.name.localeCompare(b.name);
         });
-
-        // Full Standings Breakdown
-        els.podiumStandingsList.innerHTML = '';
-        sorted.forEach((player, idx) => {
-          const isTop = player.wins === topScore;
-          const row = document.createElement('div');
-          row.className =
-            'flex items-center justify-between px-4 py-3 rounded-2xl bg-black border border-slate-800';
-
-          const left = document.createElement('div');
-          left.className = 'flex items-center gap-3 min-w-0';
-
-          const rank = document.createElement('span');
-          rank.className = isTop
-            ? 'w-7 h-7 rounded-lg bg-amber-400/20 text-amber-300 text-xs font-black flex items-center justify-center shrink-0'
-            : 'w-7 h-7 rounded-lg bg-stage-surface text-slate-400 text-xs font-bold flex items-center justify-center shrink-0';
-          rank.textContent = isTop ? '1' : String(idx + 1);
-
-          const name = document.createElement('span');
-          name.className = 'text-base font-bold text-white truncate';
-          name.textContent = player.name;
-
-          left.appendChild(rank);
-          left.appendChild(name);
-
-          const tally = document.createElement('span');
-          tally.className = isTop ? 'text-sm font-black text-amber-300 shrink-0' : 'text-sm font-bold text-slate-400 shrink-0';
-          tally.textContent = `${player.wins} ${player.wins === 1 ? 'win' : 'wins'}`;
-
-          row.appendChild(left);
-          row.appendChild(tally);
-          els.podiumStandingsList.appendChild(row);
-        });
-
-        saveSessionState();
       }
 
-      function buildSharePayload() {
-        const sorted = [...state.players].sort((a, b) => b.wins - a.wins);
+      function renderPodiumScreen() {
+        stopAllTimers();
+        const sorted = getSortedStandings();
         const topScore = sorted.length > 0 ? sorted[0].wins : 0;
-        const winners = sorted.filter((p) => p.wins === topScore).map((p) => p.name);
+        const winners = sorted.filter((p) => p.wins === topScore && topScore > 0);
+        const totalVotesCast = state.roundHistory.reduce((sum, r) => sum + r.winners.length, 0);
 
+        const isJointWin = winners.length > 1;
+        els.podiumHeadline.textContent = isJointWin
+          ? 'Joint Champions!'
+          : winners.length === 1
+          ? 'Champion Crowned!'
+          : 'Session Complete!';
+
+        // Split top podium block horizontally when there is a tie for 1st place
+        if (winners.length === 0) {
+          els.podiumWinnersGrid.className = 'grid grid-cols-1 gap-3';
+          els.podiumWinnersGrid.innerHTML = `
+            <div class="rounded-3xl bg-stage-surface border border-stage-border p-6 text-center">
+              <div class="text-lg font-bold text-slate-300">No round winners recorded.</div>
+            </div>
+          `;
+        } else {
+          els.podiumWinnersGrid.className = isJointWin ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3';
+          els.podiumWinnersGrid.innerHTML = winners
+            .map(
+              (winner) => `
+              <div class="rounded-3xl bg-gradient-to-b from-amber-400/20 to-stage-surface border-2 border-amber-400/70 p-5 flex flex-col items-center justify-center text-center gap-1.5 shadow-lg shadow-amber-400/10">
+                <span class="px-3 py-1 rounded-full bg-amber-400 text-black text-[11px] font-black uppercase tracking-widest">
+                  1st Place
+                </span>
+                <div class="${isJointWin ? 'text-2xl sm:text-3xl' : 'text-4xl sm:text-5xl'} font-black text-white break-words max-w-full mt-1">
+                  ${escapeHtml(winner.name)}
+                </div>
+                <div class="text-sm font-extrabold text-amber-300">
+                  ${winner.wins} ${winner.wins === 1 ? 'Round Win' : 'Round Wins'}
+                </div>
+              </div>
+            `
+            )
+            .join('');
+        }
+
+        // Render full standings list
+        els.podiumTotalVotes.textContent = `${totalVotesCast} ${totalVotesCast === 1 ? 'Vote' : 'Votes'} Cast`;
+        els.podiumStandingsList.innerHTML = sorted
+          .map((player) => {
+            const rank = sorted.findIndex((p) => p.wins === player.wins) + 1;
+            const isFirst = player.wins === topScore && topScore > 0;
+            return `
+              <div class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-black border ${
+                isFirst ? 'border-amber-400/40' : 'border-slate-800'
+              }">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black shrink-0 ${
+                    isFirst ? 'bg-amber-400 text-black' : 'bg-stage-surface text-slate-400'
+                  }">#${rank}</span>
+                  <span class="font-bold text-base text-white truncate">${escapeHtml(player.name)}</span>
+                </div>
+                <span class="text-sm font-extrabold ${isFirst ? 'text-amber-300' : 'text-sky-400'} shrink-0">
+                  ${player.wins} ${player.wins === 1 ? 'pt' : 'pts'}
+                </span>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      function buildShareSummaryText() {
+        const sorted = getSortedStandings();
+        const topScore = sorted.length > 0 ? sorted[0].wins : 0;
+        const winners = sorted.filter((p) => p.wins === topScore && topScore > 0);
         const winnerLine =
           winners.length > 1
-            ? `🏆 Joint Winners: ${winners.join(' & ')} (${topScore} wins each)`
-            : `🏆 Winner: ${winners[0]} (${topScore} ${topScore === 1 ? 'win' : 'wins'})`;
+            ? `🏆 Joint Champions: ${winners.map((w) => w.name).join(' & ')} (${topScore} wins each)`
+            : winners.length === 1
+            ? `🏆 Champion: ${winners[0].name} (${topScore} ${topScore === 1 ? 'win' : 'wins'})`
+            : '🎤 Karaoke Night Complete!';
 
-        const standingsLines = sorted
-          .map((p, i) => `${i + 1}. ${p.name} — ${p.wins} ${p.wins === 1 ? 'win' : 'wins'}`)
-          .join('\n');
+        const standingsLines = sorted.map(
+          (p) => `• ${p.name}: ${p.wins} ${p.wins === 1 ? 'win' : 'wins'}`
+        );
 
-        const themesLines = state.roundHistory
-          .map((r) => `R${r.round}: ${r.theme} (${r.winners.join(' & ')})`)
-          .join('\n');
+        const roundLines = state.roundHistory.map(
+          (r) => `R${r.round} (${r.theme}): ${r.winners.join(' & ')}`
+        );
 
         return [
-          '🎤 Karaoke Party Night Results!',
+          '🎤 Karaoke Party Game Results',
           winnerLine,
           '',
           'Standings:',
-          standingsLines,
-          '',
-          'Rounds Played:',
-          themesLines,
+          ...standingsLines,
+          ...(roundLines.length > 0 ? ['', 'Rounds:', ...roundLines] : []),
         ].join('\n');
       }
 
-      /**
-       * TAC-05: Native Web Share wrapped in try...catch with Clipboard fallback.
-       * Includes document.execCommand('copy') backup for sandboxed iframes.
-       */
-      async function shareOrCopyResults() {
-        const text = buildSharePayload();
+      function copyTextToClipboard(text) {
+        // iFrame-safe execCommand copy first, then Clipboard API fallback
+        try {
+          const textarea = document.createElement('textarea');
+          textarea.value = text;
+          textarea.setAttribute('readonly', '');
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          textarea.style.left = '-9999px';
+          document.body.appendChild(textarea);
+          textarea.select();
+          textarea.setSelectionRange(0, text.length);
+          const ok = document.execCommand('copy');
+          document.body.removeChild(textarea);
+          if (ok) return Promise.resolve(true);
+        } catch (err) {
+          // Continue to navigator.clipboard
+        }
+
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          return navigator.clipboard
+            .writeText(text)
+            .then(() => true)
+            .catch(() => false);
+        }
+        return Promise.resolve(false);
+      }
+
+      async function handleShareResults() {
+        playChime('tap');
+        const summary = buildShareSummaryText();
 
         try {
           if (typeof navigator.share === 'function') {
             await navigator.share({
-              title: 'Karaoke Party Results',
-              text,
+              title: 'Karaoke Party Game Results',
+              text: summary,
             });
             showToast('Results shared!');
             return;
           }
           throw new Error('Web Share API unavailable');
         } catch (err) {
-          // If the user explicitly cancelled the native share sheet, do nothing
-          if (err && err.name === 'AbortError') return;
-
-          // Fallback to clipboard copy
-          await copyTextWithFallback(text);
-        }
-      }
-
-      async function copyTextWithFallback(text) {
-        try {
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            await navigator.clipboard.writeText(text);
-            showToast('Copied to Clipboard');
+          // If the host intentionally dismissed the native share sheet, don't overwrite clipboard
+          if (err && err.name === 'AbortError') {
             return;
           }
-          throw new Error('Clipboard API unavailable');
-        } catch (clipboardErr) {
-          // Universal fallback for iFrames / older Android browsers
-          try {
-            const textarea = document.createElement('textarea');
-            textarea.value = text;
-            textarea.setAttribute('readonly', '');
-            textarea.style.position = 'fixed';
-            textarea.style.top = '-9999px';
-            document.body.appendChild(textarea);
-            textarea.select();
-            document.execCommand('copy');
-            document.body.removeChild(textarea);
-            showToast('Copied to Clipboard');
-          } catch (execErr) {
-            showToast('Unable to share on this browser');
-          }
+          const copied = await copyTextToClipboard(summary);
+          showToast(copied ? 'Copied to Clipboard!' : 'Could not copy results.');
         }
       }
 
-      function resetSessionPlayAgain() {
-        // Reset ephemeral session state while preserving localStorage theme history & player roster
+      function handlePlayAgain() {
+        stopAllTimers();
+        playChime('tap');
+        state.players.forEach((p) => { p.wins = 0; });
+        state.roundQueue = [];
         state.currentRound = 1;
         state.currentSingerIndex = 0;
-        state.roundQueue = [];
-        state.lastRoundFinalSingerId = null;
-        state.roundLastActualSingerId = null;
         state.currentTheme = null;
         state.roundHistory = [];
         state.roundWinnerSnapshot = null;
-        state.votingSelectedIds = new Set();
+        state.lastRoundFinalSingerId = null;
+        state.roundLastActualSingerId = null;
+        state.votingSelectedIds.clear();
         state.votingTieMode = false;
-        state.players.forEach((p) => {
-          p.wins = 0;
-        });
 
-        playChime('tap');
-        showScreen('setup');
         renderPlayerList();
         updateSetupPoolStats();
-        saveSessionState();
+        showScreen('setup');
       }
 
       /* ===================================================================
-       * 15. EVENT LISTENERS WIRING
+       * 19. EVENT LISTENERS & TAC-02 LEFT-SWIPE GESTURE NAVIGATION
        * =================================================================== */
       function bindEvents() {
         // Sound toggle
         els.btnSoundToggle.addEventListener('click', () => {
           state.soundEnabled = !state.soundEnabled;
-          els.iconSoundOn.classList.toggle('hidden', !state.soundEnabled);
-          els.iconSoundOff.classList.toggle('hidden', state.soundEnabled);
+          updateSoundToggleUI();
+          if (state.soundEnabled) playChime('tap');
           saveSessionState();
-          showToast(state.soundEnabled ? 'Audio cues enabled' : 'Audio cues muted');
         });
 
-        // Exit mid-game button
+        // Menu / Exit active match confirmation
         els.btnExitGame.addEventListener('click', () => {
           openConfirmModal(
             'Return to Setup?',
-            'Current round scores will be reset. Your used theme history will stay saved.',
-            'Return',
+            'This will end the current game and return to the setup screen. Your theme history and singer list will be kept.',
+            'Return to Setup',
             () => {
-              closeConfirmModal();
-              resetSessionPlayAgain();
+              handlePlayAgain();
             }
           );
         });
 
-        // Modal controls
-        els.modalCancel.addEventListener('click', closeConfirmModal);
-        els.modalConfirm.addEventListener('click', () => {
-          if (typeof modalConfirmCallback === 'function') modalConfirmCallback();
-        });
-
-        // Setup: Add player
+        // Setup: Add player form
         els.formAddPlayer.addEventListener('submit', (e) => {
           e.preventDefault();
           addPlayer(els.inputPlayerName.value);
@@ -2057,25 +2064,31 @@
           els.inputPlayerName.focus();
         });
 
-        // Setup: Demo Crew helper
+        // Setup: Remove player (event delegation)
+        els.setupPlayerList.addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-remove-id]');
+          if (!btn) return;
+          removePlayer(btn.dataset.removeId);
+        });
+
+        // Setup: Demo Crew quick fill
         els.btnLoadDemo.addEventListener('click', () => {
           const demoNames = ['James', 'Aoife', 'Liam', 'Ciara'];
+          let addedCount = 0;
           demoNames.forEach((name) => {
-            if (!state.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
-              state.players.push({
-                id: `plr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                name,
-                wins: 0,
-              });
+            const exists = state.players.some((p) => p.name.toLowerCase() === name.toLowerCase());
+            if (!exists) {
+              state.players.push({ id: generatePlayerId(), name, wins: 0 });
+              addedCount += 1;
             }
           });
           playChime('tap');
           renderPlayerList();
           saveSessionState();
-          showToast('Demo singers added!');
+          showToast(addedCount > 0 ? `Added ${addedCount} demo singers!` : 'Demo crew already added.');
         });
 
-        // Setup: Category buttons
+        // Setup: Category pool selector
         els.categoryButtons.forEach((btn) => {
           btn.addEventListener('click', () => {
             state.selectedCategory = btn.dataset.cat;
@@ -2096,7 +2109,7 @@
         });
 
         els.btnRoundsPlus.addEventListener('click', () => {
-          if (state.totalRounds < 10) {
+          if (state.totalRounds < 15) {
             state.totalRounds += 1;
             els.displayTotalRounds.textContent = String(state.totalRounds);
             playChime('tap');
@@ -2104,85 +2117,106 @@
           }
         });
 
-        // Setup: Reset theme history
+        // Setup: Reset persistent theme history
         els.btnResetHistory.addEventListener('click', () => {
           openConfirmModal(
             'Reset Theme History?',
-            'All previously drawn themes will become available to draw again.',
+            'All previously played themes will become available to draw again.',
             'Reset History',
             () => {
               clearUsedThemeIds();
               updateSetupPoolStats();
-              closeConfirmModal();
-              showToast('Theme history cleared');
+              playChime('tap');
+              showToast('Theme history cleared!');
             }
           );
         });
 
-        // Setup: Start Game
-        els.btnStartGame.addEventListener('click', () => {
-          if (state.players.length < 2) return;
-          state.currentRound = 1;
-          state.roundQueue = [];
-          state.lastRoundFinalSingerId = null;
-          state.roundLastActualSingerId = null;
-          state.roundHistory = [];
-          state.roundWinnerSnapshot = null;
-          state.players.forEach((p) => (p.wins = 0));
-          playChime('tap');
-          startRoundReroll();
+        // Setup: Start Karaoke Night
+        els.btnStartGame.addEventListener('click', startSession);
+
+        // Theme Draw: Select or Reroll
+        els.btnSelectTheme.addEventListener('click', handleSelectTheme);
+        els.btnRerollTheme.addEventListener('click', handleRerollTheme);
+
+        // Singer Ready: Start timer or skip turn
+        els.btnSingerReady.addEventListener('click', enterActivePerformanceScreen);
+        els.btnSkipSinger.addEventListener('click', handleSkipSinger);
+
+        // Active Performance: Giant timer touch pad + Next button
+        els.btnTimerPad.addEventListener('click', togglePerformancePause);
+        els.btnActiveNext.addEventListener('click', advanceFromPerformance);
+
+        // TAC-02: Horizontal Left Swipe Gesture on Active Performance Screen
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let trackingSwipe = false;
+
+        document.addEventListener(
+          'touchstart',
+          (e) => {
+            if (state.screen !== 'active' || e.touches.length !== 1) {
+              trackingSwipe = false;
+              return;
+            }
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+            trackingSwipe = true;
+          },
+          { passive: true }
+        );
+
+        document.addEventListener(
+          'touchend',
+          (e) => {
+            if (!trackingSwipe || state.screen !== 'active' || e.changedTouches.length === 0) {
+              return;
+            }
+            trackingSwipe = false;
+            const endX = e.changedTouches[0].clientX;
+            const endY = e.changedTouches[0].clientY;
+            const deltaX = touchStartX - endX;
+            const deltaY = Math.abs(touchStartY - endY);
+
+            if (deltaX > SWIPE_THRESHOLD_PX && deltaY < SWIPE_MAX_VERTICAL_PX) {
+              advanceFromPerformance();
+            }
+          },
+          { passive: true }
+        );
+
+        // Voting Screen: Row selection, tie toggle, explicit confirmation
+        els.votingList.addEventListener('click', (e) => {
+          const row = e.target.closest('.vote-row[data-player-id]');
+          if (!row) return;
+          handleSelectVoteRow(row.dataset.playerId);
         });
 
-        // Theme Decision Screen (Untimed Select / Reroll)
-        els.btnSelectTheme.addEventListener('click', () => {
-          playChime('lock');
-          enterSingerReadyBuffer();
-        });
-        els.btnRerollTheme.addEventListener('click', handleRerollTap);
+        els.btnToggleTieMode.addEventListener('click', handleToggleTieMode);
+        els.btnConfirmVote.addEventListener('click', handleConfirmVote);
 
-        // Ready Buffer Screen
-        els.btnSingerReady.addEventListener('click', startActivePerformance);
-        els.btnSkipSinger.addEventListener('click', () => {
-          playChime('tap');
-          advanceFromActivePerformance();
-        });
-
-        // Active Performance Screen
-        els.btnTimerPad.addEventListener('click', () => {
-          if (swipeJustTriggered) {
-            swipeJustTriggered = false;
-            return;
-          }
-          togglePerformanceTimer();
-        });
-        els.btnActiveNext.addEventListener('click', advanceFromActivePerformance);
-
-        // Voting Screen
-        els.btnToggleTieMode.addEventListener('click', () => {
-          state.votingTieMode = !state.votingTieMode;
-          playChime('tap');
-          // If turning off tie mode with multiple selected, keep only the first selection
-          if (!state.votingTieMode && state.votingSelectedIds.size > 1) {
-            const first = Array.from(state.votingSelectedIds)[0];
-            state.votingSelectedIds = new Set([first]);
-          }
-          renderTieModeUI();
-          renderVotingList();
-          saveSessionState();
-        });
-        els.btnConfirmVote.addEventListener('click', confirmRoundVote);
-
-        // Round Winner Transition Screen
+        // Round Winner Transition: Optional early skip button
         els.btnSkipTransition.addEventListener('click', () => {
           playChime('tap');
-          startRoundReroll();
+          startNextRoundThemeDraw();
         });
 
-        // Podium Screen
-        els.btnShareResults.addEventListener('click', shareOrCopyResults);
-        els.btnPlayAgain.addEventListener('click', resetSessionPlayAgain);
+        // Final Podium: Share & Play Again
+        els.btnShareResults.addEventListener('click', handleShareResults);
+        els.btnPlayAgain.addEventListener('click', handlePlayAgain);
 
-        // Safety-net persistence when switching apps or leaving the tab on mobile
+        // Custom Modal Controls
+        els.modalCancel.addEventListener('click', closeConfirmModal);
+        els.modalConfirm.addEventListener('click', () => {
+          const cb = modalConfirmCallback;
+          closeConfirmModal();
+          if (typeof cb === 'function') cb();
+        });
+        els.appModal.addEventListener('click', (e) => {
+          if (e.target === els.appModal) closeConfirmModal();
+        });
+
+        // Persist state automatically on backgrounding / closing tab (Android Chrome friendly)
         window.addEventListener('pagehide', saveSessionState);
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'hidden') {
@@ -2192,21 +2226,30 @@
       }
 
       /* ===================================================================
-       * 16. INITIALIZATION
+       * 20. APP INITIALIZATION
        * =================================================================== */
       async function init() {
         bindEvents();
+        updateSoundToggleUI();
         renderCategoryButtons();
         renderPlayerList();
+
+        // Load external or embedded theme datasets first so pool stats & draws work
         await loadThemeLibraries();
 
+        // Restore any in-progress session from localStorage
         const restoredActiveSession = restoreSessionState();
+        updateSetupPoolStats();
         if (restoredActiveSession) {
           showToast('Session restored — welcome back!');
         }
       }
 
-      window.addEventListener('load', init);
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+      } else {
+        init();
+      }
     })();
   </script>
 </body>
