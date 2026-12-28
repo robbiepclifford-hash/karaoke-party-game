@@ -266,7 +266,7 @@
     </section>
 
     <!-- =================================================================== -->
-    <!-- SCREEN 2: THEME DRAW & 10-SECOND REROLL WINDOW                      -->
+    <!-- SCREEN 2: THEME DRAW (UNTIMED REROLL OR SELECT DECISION)            -->
     <!-- =================================================================== -->
     <section id="screen-reroll" class="hidden flex-1 flex flex-col justify-between gap-6 pt-3 screen-enter">
       <!-- Round Header -->
@@ -284,41 +284,33 @@
         <h2 id="reroll-theme-name" class="stage-singer-title font-black text-white break-words max-w-full">
           80s Synth Pop
         </h2>
-
-        <!-- 10-Second Reroll Countdown Bar -->
-        <div class="w-full max-w-md mt-8">
-          <div class="flex items-center justify-between text-sm font-bold mb-2">
-            <span class="text-slate-400 uppercase tracking-wider text-xs">Reroll Window</span>
-            <span id="reroll-countdown-text" class="text-amber-400 font-black text-lg tabular-nums">10s</span>
-          </div>
-          <div class="w-full h-3.5 rounded-full bg-stage-surface border border-stage-border overflow-hidden">
-            <div id="reroll-progress-bar" class="h-full bg-gradient-to-r from-amber-400 to-sky-400 rounded-full transition-all duration-100 ease-linear" style="width: 100%;"></div>
-          </div>
-          <p class="text-xs text-slate-400 mt-3">Theme locks automatically when countdown hits zero</p>
-        </div>
+        <p class="text-sm text-slate-400 mt-6 max-w-sm leading-relaxed">
+          Discuss with the room — select this theme when everyone is happy, or reroll for a fresh topic.
+        </p>
       </div>
 
-      <!-- Reroll Action Dock -->
+      <!-- Decision Action Dock: Select or Reroll -->
       <div id="reroll-action-dock" class="flex flex-col gap-3">
-        <!-- High-visibility Reroll Button (unmounts from DOM/visibility at 0s) -->
+        <button
+          id="btn-select-theme"
+          type="button"
+          class="w-full min-h-[72px] rounded-3xl bg-emerald-400 text-black font-black text-xl uppercase tracking-wider flex items-center justify-center gap-3 shadow-lg shadow-emerald-400/20 active:scale-[0.98] transition"
+        >
+          <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+          </svg>
+          Select Theme
+        </button>
+
         <button
           id="btn-reroll-theme"
           type="button"
-          class="w-full min-h-[72px] rounded-3xl bg-amber-400 text-black font-black text-xl uppercase tracking-wider flex items-center justify-center gap-3 shadow-lg shadow-amber-400/20 active:scale-[0.98] transition"
+          class="w-full min-h-[64px] rounded-3xl bg-amber-400/15 border-2 border-amber-400 text-amber-300 font-black text-lg uppercase tracking-wider flex items-center justify-center gap-3 active:scale-[0.98] transition"
         >
           <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
             <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
           </svg>
           Reroll Theme
-        </button>
-
-        <!-- Host convenience shortcut to lock early once group agrees -->
-        <button
-          id="btn-lock-early"
-          type="button"
-          class="w-full min-h-[56px] rounded-2xl bg-stage-surface border border-stage-border text-slate-200 font-bold text-base active:scale-[0.98] transition"
-        >
-          Lock Theme Now →
         </button>
       </div>
     </section>
@@ -643,8 +635,8 @@
        * Unified Schema: { id: /^[a-z]{3}_[a-z0-9_]+$/, displayName, type }
        * =================================================================== */
       const STORAGE_KEY_USED_THEMES = 'karaoke_used_themes';
+      const STORAGE_KEY_SESSION_STATE = 'karaoke_session_state_v1';
       const THEME_ID_REGEX = /^[a-z]{3}_[a-z0-9_]+$/;
-      const REROLL_DURATION_MS = 10000;       // 10-second reroll window
       const PERFORMANCE_DURATION_MS = 120000; // 2-minute performance timer
       const ROUND_TRANSITION_DELAY_MS = 3000; // 3-second pause after round vote before next theme draw
       const SWIPE_THRESHOLD_PX = 75;          // TAC-02 horizontal left swipe threshold
@@ -707,28 +699,26 @@
       ];
 
       /* ===================================================================
-       * 2. EPHEMERAL IN-MEMORY APPLICATION STATE
+       * 2. PERSISTED & IN-MEMORY APPLICATION STATE
        * =================================================================== */
       const state = {
-        screen: 'setup',            // 'setup' | 'reroll' | 'ready' | 'active' | 'voting' | 'roundWinner' | 'podium'
-        players: [],                // [{ id, name, wins }]
-        roundQueue: [],             // Shuffled per-round singer lineup
-        lastFirstSingerId: null,    // Prevents the same singer opening back-to-back rounds
+        screen: 'setup',               // 'setup' | 'reroll' | 'ready' | 'active' | 'voting' | 'roundWinner' | 'podium'
+        players: [],                   // [{ id, name, wins }]
+        roundQueue: [],                // Shuffled per-round singer lineup
+        lastRoundFinalSingerId: null,  // Prevents ending Round N and starting Round N+1 back-to-back
+        roundLastActualSingerId: null, // Tracks the last singer who actually performed in the current round
         totalRounds: 3,
-        selectedCategory: 'all',    // 'all' | 'decade' | 'genre' | 'artist'
+        selectedCategory: 'all',       // 'all' | 'decade' | 'genre' | 'artist'
         currentRound: 1,
         currentSingerIndex: 0,
-        currentTheme: null,         // { id, displayName, type }
-        roundHistory: [],           // [{ round, theme, winners: [names] }]
+        currentTheme: null,            // { id, displayName, type }
+        roundHistory: [],              // [{ round, theme, winners: [names] }]
+        roundWinnerSnapshot: null,     // { completedRound, winnerNames, themeName, isTie }
 
         // Theme library data
         themes: [],
         themesSource: 'embedded',
-        memoryUsedThemesFallback: [], // Backup if localStorage is blocked
-
-        // Reroll timer
-        rerollEndTime: 0,
-        rerollTickId: null,
+        memoryUsedThemesFallback: [],  // Backup if localStorage is blocked
 
         // Round winner transition delay timer
         transitionEndTime: 0,
@@ -785,13 +775,13 @@
 
         // Reroll
         rerollRoundBadge: document.getElementById('reroll-round-badge'),
+        // Reroll / Theme Decision
+        rerollRoundBadge: document.getElementById('reroll-round-badge'),
         rerollTypeBadge: document.getElementById('reroll-type-badge'),
         rerollThemeName: document.getElementById('reroll-theme-name'),
-        rerollCountdownText: document.getElementById('reroll-countdown-text'),
-        rerollProgressBar: document.getElementById('reroll-progress-bar'),
         rerollActionDock: document.getElementById('reroll-action-dock'),
+        btnSelectTheme: document.getElementById('btn-select-theme'),
         btnRerollTheme: document.getElementById('btn-reroll-theme'),
-        btnLockEarly: document.getElementById('btn-lock-early'),
 
         // Ready Buffer
         readyRoundLabel: document.getElementById('ready-round-label'),
@@ -849,231 +839,163 @@
       };
 
       /* ===================================================================
-       * 4. LIGHTWEIGHT WEB AUDIO CUES & HAPTIC FEEDBACK
+       * 7B. SESSION STATE PERSISTENCE (Survives reloads / leaving page)
        * =================================================================== */
-      let audioCtx = null;
-
-      function playTone(freq, duration = 0.14, type = 'sine', volume = 0.15) {
-        if (!state.soundEnabled) return;
+      function saveSessionState() {
         try {
-          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-          if (!AudioContextClass) return;
-          if (!audioCtx) audioCtx = new AudioContextClass();
-          if (audioCtx.state === 'suspended') audioCtx.resume();
-
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = type;
-          osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-          gain.gain.setValueAtTime(volume, audioCtx.currentTime);
-          gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
-
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start();
-          osc.stop(audioCtx.currentTime + duration);
+          const payload = {
+            screen: state.screen,
+            players: state.players,
+            roundQueueIds: state.roundQueue.map((p) => p.id),
+            lastRoundFinalSingerId: state.lastRoundFinalSingerId,
+            roundLastActualSingerId: state.roundLastActualSingerId,
+            totalRounds: state.totalRounds,
+            selectedCategory: state.selectedCategory,
+            currentRound: state.currentRound,
+            currentSingerIndex: state.currentSingerIndex,
+            currentTheme: state.currentTheme,
+            roundHistory: state.roundHistory,
+            roundWinnerSnapshot: state.roundWinnerSnapshot,
+            transitionEndTime: state.transitionEndTime,
+            perfRemainingMs:
+              state.screen === 'active' && !state.perfPaused && !state.perfExpired
+                ? Math.max(0, state.perfEndTime - Date.now())
+                : state.perfRemainingMs,
+            perfEndTime: state.perfEndTime,
+            perfPaused: state.perfPaused,
+            perfExpired: state.perfExpired,
+            votingSelectedIds: Array.from(state.votingSelectedIds),
+            votingTieMode: state.votingTieMode,
+            soundEnabled: state.soundEnabled,
+          };
+          localStorage.setItem(STORAGE_KEY_SESSION_STATE, JSON.stringify(payload));
         } catch (err) {
-          // Silently ignore audio errors on restricted devices
+          // Silently ignore if storage is unavailable or full
         }
       }
 
-      function playChime(kind) {
-        if (kind === 'lock') {
-          playTone(523.25, 0.12, 'triangle', 0.14);
-          setTimeout(() => playTone(659.25, 0.18, 'triangle', 0.14), 90);
-        } else if (kind === 'start') {
-          playTone(440, 0.1, 'sine', 0.14);
-          setTimeout(() => playTone(880, 0.22, 'sine', 0.16), 100);
-        } else if (kind === 'timeup') {
-          playTone(392, 0.22, 'sawtooth', 0.12);
-          setTimeout(() => playTone(311.13, 0.35, 'sawtooth', 0.12), 230);
-          vibrateDevice([180, 80, 180]);
-        } else if (kind === 'win') {
-          playTone(523.25, 0.14, 'triangle', 0.16);
-          setTimeout(() => playTone(659.25, 0.14, 'triangle', 0.16), 110);
-          setTimeout(() => playTone(783.99, 0.26, 'triangle', 0.18), 220);
-          vibrateDevice([60, 40, 100]);
-        } else if (kind === 'tap') {
-          playTone(620, 0.05, 'sine', 0.06);
-          vibrateDevice(18);
-        }
-      }
-
-      function vibrateDevice(pattern) {
+      function restoreSessionState() {
         try {
-          if (navigator.vibrate) navigator.vibrate(pattern);
-        } catch (err) {
-          // Ignore on unsupported browsers
-        }
-      }
+          const raw = localStorage.getItem(STORAGE_KEY_SESSION_STATE);
+          if (!raw) return false;
+          const saved = JSON.parse(raw);
+          if (!saved || typeof saved !== 'object') return false;
 
-      /* ===================================================================
-       * 5. TOAST & IN-APP MODAL HELPERS (Zero alert() / confirm())
-       * =================================================================== */
-      let toastTimeoutId = null;
+          // Hydrate roster & settings defensively
+          state.players = Array.isArray(saved.players)
+            ? saved.players.filter(
+                (p) => p && typeof p.id === 'string' && typeof p.name === 'string'
+              ).map((p) => ({
+                id: p.id,
+                name: p.name,
+                wins: Number.isFinite(p.wins) ? p.wins : 0,
+              }))
+            : [];
 
-      function showToast(message, durationMs = 2400) {
-        els.toastPill.textContent = message;
-        els.toastPill.classList.remove('opacity-0', 'translate-y-4');
-        els.toastPill.classList.add('opacity-100', 'translate-y-0');
+          const playerById = new Map(state.players.map((p) => [p.id, p]));
+          state.roundQueue = Array.isArray(saved.roundQueueIds)
+            ? saved.roundQueueIds.map((id) => playerById.get(id)).filter(Boolean)
+            : [];
 
-        if (toastTimeoutId) clearTimeout(toastTimeoutId);
-        toastTimeoutId = setTimeout(() => {
-          els.toastPill.classList.remove('opacity-100', 'translate-y-0');
-          els.toastPill.classList.add('opacity-0', 'translate-y-4');
-        }, durationMs);
-      }
+          state.lastRoundFinalSingerId =
+            typeof saved.lastRoundFinalSingerId === 'string' ? saved.lastRoundFinalSingerId : null;
+          state.roundLastActualSingerId =
+            typeof saved.roundLastActualSingerId === 'string' ? saved.roundLastActualSingerId : null;
+          state.totalRounds =
+            Number.isInteger(saved.totalRounds) && saved.totalRounds >= 1 && saved.totalRounds <= 10
+              ? saved.totalRounds
+              : 3;
+          state.selectedCategory = ['all', 'decade', 'genre', 'artist'].includes(saved.selectedCategory)
+            ? saved.selectedCategory
+            : 'all';
+          state.currentRound =
+            Number.isInteger(saved.currentRound) && saved.currentRound >= 1 ? saved.currentRound : 1;
+          state.currentSingerIndex =
+            Number.isInteger(saved.currentSingerIndex) && saved.currentSingerIndex >= 0
+              ? saved.currentSingerIndex
+              : 0;
+          state.currentTheme = validateThemeEntry(saved.currentTheme) ? saved.currentTheme : null;
+          state.roundHistory = Array.isArray(saved.roundHistory) ? saved.roundHistory : [];
+          state.roundWinnerSnapshot = saved.roundWinnerSnapshot || null;
+          state.transitionEndTime = Number.isFinite(saved.transitionEndTime) ? saved.transitionEndTime : 0;
 
-      let modalConfirmCallback = null;
+          state.perfRemainingMs = Number.isFinite(saved.perfRemainingMs)
+            ? saved.perfRemainingMs
+            : PERFORMANCE_DURATION_MS;
+          state.perfEndTime = Number.isFinite(saved.perfEndTime) ? saved.perfEndTime : 0;
+          state.perfPaused = typeof saved.perfPaused === 'boolean' ? saved.perfPaused : true;
+          state.perfExpired = typeof saved.perfExpired === 'boolean' ? saved.perfExpired : false;
 
-      function openConfirmModal(title, message, confirmLabel, onConfirm) {
-        els.modalTitle.textContent = title;
-        els.modalMessage.textContent = message;
-        els.modalConfirm.textContent = confirmLabel;
-        modalConfirmCallback = onConfirm;
-        els.appModal.classList.remove('hidden');
-      }
+          state.votingSelectedIds = new Set(
+            Array.isArray(saved.votingSelectedIds)
+              ? saved.votingSelectedIds.filter((id) => playerById.has(id))
+              : []
+          );
+          state.votingTieMode = Boolean(saved.votingTieMode);
+          state.soundEnabled = typeof saved.soundEnabled === 'boolean' ? saved.soundEnabled : true;
 
-      function closeConfirmModal() {
-        els.appModal.classList.add('hidden');
-        modalConfirmCallback = null;
-      }
+          // Sync persistent header & setup controls
+          els.iconSoundOn.classList.toggle('hidden', !state.soundEnabled);
+          els.iconSoundOff.classList.toggle('hidden', state.soundEnabled);
+          els.displayTotalRounds.textContent = String(state.totalRounds);
+          renderCategoryButtons();
+          renderPlayerList();
 
-      /* ===================================================================
-       * 6. TAC-03: GENERIC THEME INGESTION ENGINE
-       * Fetches modular JSON files if hosted, falls back cleanly to embedded
-       * =================================================================== */
-      function validateThemeEntry(item) {
-        return (
-          item &&
-          typeof item.id === 'string' &&
-          THEME_ID_REGEX.test(item.id) &&
-          typeof item.displayName === 'string' &&
-          item.displayName.trim().length > 0 &&
-          typeof item.type === 'string' &&
-          item.type.trim().length > 0
-        );
-      }
-
-      async function loadThemeLibraries() {
-        const fetchedThemes = [];
-        let loadedAnyExternal = false;
-
-        // Attempt parallel fetch of modular JSON files (GitHub Pages layout)
-        const results = await Promise.allSettled(
-          EXTERNAL_THEME_FILES.map(async (path) => {
-            const res = await fetch(path, { cache: 'no-cache' });
-            if (!res.ok) throw new Error(`HTTP ${res.status} for ${path}`);
-            const data = await res.json();
-            if (!Array.isArray(data)) throw new Error(`Invalid array in ${path}`);
-            return data.filter(validateThemeEntry);
-          })
-        );
-
-        results.forEach((result) => {
-          if (result.status === 'fulfilled' && result.value.length > 0) {
-            fetchedThemes.push(...result.value);
-            loadedAnyExternal = true;
+          // Rehydrate active screen cleanly
+          const targetScreen = saved.screen || 'setup';
+          if (targetScreen === 'setup' || state.players.length < 2) {
+            showScreen('setup');
+            return false;
           }
-        });
 
-        if (loadedAnyExternal) {
-          // Deduplicate by ID
-          const uniqueMap = new Map();
-          fetchedThemes.forEach((t) => uniqueMap.set(t.id, t));
-          state.themes = Array.from(uniqueMap.values());
-          state.themesSource = 'external';
-        } else {
-          state.themes = EMBEDDED_THEMES.filter(validateThemeEntry);
-          state.themesSource = 'embedded';
-        }
+          if (targetScreen === 'reroll' && state.currentTheme) {
+            showScreen('reroll');
+            els.headerStatus.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Theme Draw`;
+            renderRerollCard();
+            return true;
+          }
 
-        updateSetupPoolStats();
-      }
+          if (targetScreen === 'ready' && state.currentTheme && state.roundQueue[state.currentSingerIndex]) {
+            enterSingerReadyBuffer();
+            return true;
+          }
 
-      /* ===================================================================
-       * 7. TAC-04: NON-REPEATING THEME SELECTION & LOCALSTORAGE PERSISTENCE
-       * =================================================================== */
-      function getUsedThemeIds() {
-        try {
-          const raw = localStorage.getItem(STORAGE_KEY_USED_THEMES);
-          if (!raw) return [];
-          const parsed = JSON.parse(raw);
-          return Array.isArray(parsed) ? parsed : [];
+          if (targetScreen === 'active' && state.currentTheme && state.roundQueue[state.currentSingerIndex]) {
+            restoreActivePerformanceScreen();
+            return true;
+          }
+
+          if (targetScreen === 'voting' && state.currentTheme) {
+            enterVotingScreen({ preserveSelection: true });
+            return true;
+          }
+
+          if (targetScreen === 'roundWinner' && state.roundWinnerSnapshot) {
+            if (Date.now() >= state.transitionEndTime) {
+              startRoundReroll();
+            } else {
+              resumeRoundWinnerIntermission();
+            }
+            return true;
+          }
+
+          if (targetScreen === 'podium') {
+            enterPodiumScreen();
+            return true;
+          }
+
+          showScreen('setup');
+          return false;
         } catch (err) {
-          return [...state.memoryUsedThemesFallback];
+          showScreen('setup');
+          return false;
         }
-      }
-
-      function saveUsedThemeIds(ids) {
-        state.memoryUsedThemesFallback = [...ids];
-        try {
-          localStorage.setItem(STORAGE_KEY_USED_THEMES, JSON.stringify(ids));
-        } catch (err) {
-          // Fallback array already updated in memory
-        }
-      }
-
-      function clearUsedThemeIds() {
-        state.memoryUsedThemesFallback = [];
-        try {
-          localStorage.removeItem(STORAGE_KEY_USED_THEMES);
-        } catch (err) {
-          // Ignore storage restrictions
-        }
-      }
-
-      function getActiveCategoryPool() {
-        if (state.selectedCategory === 'all') return state.themes;
-        return state.themes.filter((t) => t.type === state.selectedCategory);
-      }
-
-      /**
-       * Draws a non-repeating theme from the active pool.
-       * Automatically clears localStorage key upon pool exhaustion and redraws.
-       */
-      function drawNonRepeatingTheme(avoidId = null) {
-        const pool = getActiveCategoryPool();
-        if (pool.length === 0) {
-          showToast('No themes available in this category.');
-          return null;
-        }
-
-        let usedIds = getUsedThemeIds();
-        let unusedCandidates = pool.filter((item) => !usedIds.includes(item.id));
-
-        // Pool exhaustion check -> clean reset of cached key
-        if (unusedCandidates.length === 0) {
-          clearUsedThemeIds();
-          usedIds = [];
-          unusedCandidates = [...pool];
-          showToast('All themes used — pool refreshed!');
-        }
-
-        // Avoid picking the immediate previous theme right after a pool reset if possible
-        if (avoidId && unusedCandidates.length > 1) {
-          unusedCandidates = unusedCandidates.filter((item) => item.id !== avoidId);
-        }
-
-        const randomIndex = Math.floor(Math.random() * unusedCandidates.length);
-        const picked = unusedCandidates[randomIndex];
-
-        // Commit drawn theme ID to persistent storage
-        usedIds.push(picked.id);
-        saveUsedThemeIds(usedIds);
-        updateSetupPoolStats();
-
-        return picked;
       }
 
       /* ===================================================================
        * 8. SCREEN NAVIGATION & TIMER CLEANUP
        * =================================================================== */
       function stopAllTimers() {
-        if (state.rerollTickId) {
-          clearInterval(state.rerollTickId);
-          state.rerollTickId = null;
-        }
         if (state.transitionTickId) {
           clearInterval(state.transitionTickId);
           state.transitionTickId = null;
@@ -1174,6 +1096,7 @@
             removeBtn.addEventListener('click', () => {
               state.players = state.players.filter((p) => p.id !== player.id);
               renderPlayerList();
+              saveSessionState();
             });
 
             row.appendChild(left);
@@ -1181,6 +1104,227 @@
             els.setupPlayerList.appendChild(row);
           });
         }
+
+        // Enable start button once at least 2 singers are registered
+        els.btnStartGame.disabled = state.players.length < 2;
+      }
+
+      function addPlayer(rawName) {
+        const cleanName = rawName.trim();
+        if (!cleanName) return;
+
+        const duplicate = state.players.some(
+          (p) => p.name.toLowerCase() === cleanName.toLowerCase()
+        );
+        if (duplicate) {
+          showToast(`${cleanName} is already in the lineup!`);
+          return;
+        }
+
+        state.players.push({
+          id: `plr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: cleanName,
+          wins: 0,
+        });
+
+        playChime('tap');
+        renderPlayerList();
+        saveSessionState();
+      }
+
+      /* ===================================================================
+       * 10. ROUND START: SHUFFLED QUEUE & UNTIMED THEME DECISION SCREEN
+       * =================================================================== */
+      /**
+       * Creates a freshly shuffled singer queue for the round using Fisher-Yates,
+       * ensuring the singer who ended Round N cannot start Round N+1 back-to-back.
+       */
+      function shuffleRoundQueue() {
+        const queue = [...state.players];
+        for (let i = queue.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [queue[i], queue[j]] = [queue[j], queue[i]];
+        }
+        if (
+          queue.length > 1 &&
+          state.lastRoundFinalSingerId &&
+          queue[0].id === state.lastRoundFinalSingerId
+        ) {
+          const swapIdx = 1 + Math.floor(Math.random() * (queue.length - 1));
+          [queue[0], queue[swapIdx]] = [queue[swapIdx], queue[0]];
+        }
+        state.roundQueue = queue;
+        state.roundLastActualSingerId = null;
+      }
+
+      function startRoundReroll() {
+        state.currentSingerIndex = 0;
+        state.roundWinnerSnapshot = null;
+        shuffleRoundQueue();
+        const drawn = drawNonRepeatingTheme();
+        if (!drawn) return;
+
+        state.currentTheme = drawn;
+        showScreen('reroll');
+        els.headerStatus.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Theme Draw`;
+
+        renderRerollCard();
+        saveSessionState();
+      }
+
+      function renderRerollCard() {
+        els.rerollRoundBadge.textContent = `Round ${state.currentRound} of ${state.totalRounds}`;
+        els.rerollTypeBadge.textContent = state.currentTheme.type.toUpperCase();
+        els.rerollThemeName.textContent = state.currentTheme.displayName;
+      }
+
+      function handleRerollTap() {
+        playChime('tap');
+        const previousId = state.currentTheme ? state.currentTheme.id : null;
+        const nextTheme = drawNonRepeatingTheme(previousId);
+        if (!nextTheme) return;
+
+        state.currentTheme = nextTheme;
+        renderRerollCard();
+        saveSessionState();
+      }
+
+      /* ===================================================================
+       * 11. SINGER READY BUFFER (PRE-PERFORMANCE STANDBY)
+       * =================================================================== */
+      function enterSingerReadyBuffer() {
+        const singer = state.roundQueue[state.currentSingerIndex];
+        if (!singer) {
+          enterVotingScreen();
+          return;
+        }
+
+        showScreen('ready');
+        els.headerStatus.textContent = `Round ${state.currentRound} • Standby`;
+
+        els.readyRoundLabel.textContent = `Round ${state.currentRound} of ${state.totalRounds}`;
+        els.readyThemeType.textContent = state.currentTheme.type.toUpperCase();
+        els.readyThemeName.textContent = state.currentTheme.displayName;
+        els.readyQueueBadge.textContent = `Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length} • Cue Track`;
+        els.readySingerName.textContent = singer.name;
+        saveSessionState();
+      }
+
+      /* ===================================================================
+       * 12. ACTIVE PERFORMANCE SCREEN (GIANT TIMER + LEFT SWIPE)
+       * =================================================================== */
+      function formatMMSS(ms) {
+        const totalSec = Math.ceil(Math.max(0, ms) / 1000);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+
+      function startActivePerformance() {
+        const singer = state.roundQueue[state.currentSingerIndex];
+        if (!singer) return;
+
+        state.roundLastActualSingerId = singer.id;
+        showScreen('active');
+        playChime('start');
+        els.headerStatus.textContent = `Round ${state.currentRound} • Performing`;
+
+        // Populate high-contrast stage details
+        els.activeQueueMeta.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length}`;
+        els.activeSingerName.textContent = singer.name;
+        els.activeThemeName.textContent = state.currentTheme.displayName;
+
+        // Contextual Next button label
+        const isLastSinger = state.currentSingerIndex >= state.roundQueue.length - 1;
+        els.btnActiveNextLabel.textContent = isLastSinger ? 'Go to Voting' : 'Next Singer';
+
+        // Initialize 2-minute countdown synchronously
+        state.perfRemainingMs = PERFORMANCE_DURATION_MS;
+        state.perfPaused = false;
+        state.perfExpired = false;
+        state.perfEndTime = Date.now() + state.perfRemainingMs;
+
+        els.btnTimerPad.classList.remove('timer-expired');
+        renderPerformanceTimerUI();
+        startPerfInterval();
+        saveSessionState();
+      }
+
+      function restoreActivePerformanceScreen() {
+        const singer = state.roundQueue[state.currentSingerIndex];
+        if (!singer) {
+          enterVotingScreen();
+          return;
+        }
+
+        showScreen('active');
+        els.headerStatus.textContent = `Round ${state.currentRound} • Performing`;
+        els.activeQueueMeta.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Singer ${state.currentSingerIndex + 1} of ${state.roundQueue.length}`;
+        els.activeSingerName.textContent = singer.name;
+        els.activeThemeName.textContent = state.currentTheme.displayName;
+
+        const isLastSinger = state.currentSingerIndex >= state.roundQueue.length - 1;
+        els.btnActiveNextLabel.textContent = isLastSinger ? 'Go to Voting' : 'Next Singer';
+
+        if (!state.perfPaused && !state.perfExpired) {
+          state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
+          if (state.perfRemainingMs <= 0) {
+            state.perfExpired = true;
+            state.perfPaused = true;
+          }
+        }
+
+        els.btnTimerPad.classList.remove('timer-expired');
+        renderPerformanceTimerUI();
+        if (!state.perfPaused && !state.perfExpired) {
+          startPerfInterval();
+        }
+      }
+
+      function startPerfInterval() {
+        if (state.perfTickId) clearInterval(state.perfTickId);
+
+        state.perfTickId = setInterval(() => {
+          if (state.perfPaused) return;
+
+          state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
+          renderPerformanceTimerUI();
+
+          if (state.perfRemainingMs <= 0 && !state.perfExpired) {
+            state.perfExpired = true;
+            state.perfPaused = true;
+            clearInterval(state.perfTickId);
+            state.perfTickId = null;
+            playChime('timeup');
+            renderPerformanceTimerUI();
+            saveSessionState();
+          }
+        }, 120);
+      }
+
+      function togglePerformanceTimer() {
+        if (state.perfExpired) {
+          // Tapping expired timer reminds host to advance
+          showToast('Time is up! Tap Next or swipe left to continue.');
+          return;
+        }
+
+        playChime('tap');
+        if (state.perfPaused) {
+          state.perfPaused = false;
+          state.perfEndTime = Date.now() + state.perfRemainingMs;
+          startPerfInterval();
+        } else {
+          state.perfPaused = true;
+          state.perfRemainingMs = Math.max(0, state.perfEndTime - Date.now());
+          if (state.perfTickId) {
+            clearInterval(state.perfTickId);
+            state.perfTickId = null;
+          }
+        }
+        renderPerformanceTimerUI();
+        saveSessionState();
+      }
 
         // Enable start button once at least 2 singers are registered
         els.btnStartGame.disabled = state.players.length < 2;
@@ -1480,17 +1624,28 @@
       /* ===================================================================
        * 13. VOTING SCREEN (TWO-STEP CONFIRMATION + JOINT WINNER TIE MODE)
        * =================================================================== */
-      function enterVotingScreen() {
+      function enterVotingScreen(options = {}) {
+        const { preserveSelection = false } = options;
+
+        if (!preserveSelection) {
+          // Record who ended this round so they cannot open the next round back-to-back
+          const fallbackLastId =
+            state.roundQueue.length > 0
+              ? state.roundQueue[state.roundQueue.length - 1].id
+              : null;
+          state.lastRoundFinalSingerId = state.roundLastActualSingerId || fallbackLastId;
+          state.votingSelectedIds = new Set();
+          state.votingTieMode = false;
+        }
+
         showScreen('voting');
         els.headerStatus.textContent = `Round ${state.currentRound} of ${state.totalRounds} • Voting`;
-
-        state.votingSelectedIds = new Set();
-        state.votingTieMode = false;
 
         els.votingRoundBadge.textContent = `Round ${state.currentRound} of ${state.totalRounds} Voting`;
         els.votingThemeRecap.textContent = `Theme: ${state.currentTheme.displayName}`;
         renderTieModeUI();
         renderVotingList();
+        saveSessionState();
       }
 
       function renderTieModeUI() {
@@ -1559,6 +1714,7 @@
               }
             }
             renderVotingList();
+            saveSessionState();
           });
 
           els.votingList.appendChild(btn);
@@ -1610,25 +1766,42 @@
 
       /**
        * Shows a brief celebratory pause confirming the round winner(s)
-       * before advancing to the next round's theme draw and 10s reroll timer.
+       * before advancing to the next round's theme selection screen.
        */
       function enterRoundWinnerIntermission(selectedPlayers) {
         const completedRound = state.currentRound;
         const nextRound = completedRound + 1;
         state.currentRound = nextRound;
 
-        showScreen('roundWinner');
-        els.headerStatus.textContent = `Round ${completedRound} Complete`;
-
-        els.roundWinnerBadge.textContent =
-          selectedPlayers.length > 1
-            ? `Round ${completedRound} Joint Winners`
-            : `Round ${completedRound} Winner`;
-        els.roundWinnerNames.textContent = selectedPlayers.map((p) => p.name).join(' & ');
-        els.roundWinnerTheme.textContent = state.currentTheme.displayName;
-        els.roundTransitionLabel.textContent = `Drawing Round ${nextRound} Theme`;
-
+        state.roundWinnerSnapshot = {
+          completedRound,
+          winnerNames: selectedPlayers.map((p) => p.name).join(' & '),
+          themeName: state.currentTheme.displayName,
+          isTie: selectedPlayers.length > 1,
+        };
         state.transitionEndTime = Date.now() + ROUND_TRANSITION_DELAY_MS;
+
+        resumeRoundWinnerIntermission();
+        saveSessionState();
+      }
+
+      function resumeRoundWinnerIntermission() {
+        const snap = state.roundWinnerSnapshot;
+        if (!snap) {
+          startRoundReroll();
+          return;
+        }
+
+        showScreen('roundWinner');
+        els.headerStatus.textContent = `Round ${snap.completedRound} Complete`;
+
+        els.roundWinnerBadge.textContent = snap.isTie
+          ? `Round ${snap.completedRound} Joint Winners`
+          : `Round ${snap.completedRound} Winner`;
+        els.roundWinnerNames.textContent = snap.winnerNames;
+        els.roundWinnerTheme.textContent = snap.themeName;
+        els.roundTransitionLabel.textContent = `Drawing Round ${state.currentRound} Theme`;
+
         updateRoundTransitionProgress();
 
         state.transitionTickId = setInterval(() => {
@@ -1734,6 +1907,8 @@
           row.appendChild(tally);
           els.podiumStandingsList.appendChild(row);
         });
+
+        saveSessionState();
       }
 
       function buildSharePayload() {
@@ -1824,9 +1999,13 @@
         state.currentRound = 1;
         state.currentSingerIndex = 0;
         state.roundQueue = [];
-        state.lastFirstSingerId = null;
+        state.lastRoundFinalSingerId = null;
+        state.roundLastActualSingerId = null;
         state.currentTheme = null;
         state.roundHistory = [];
+        state.roundWinnerSnapshot = null;
+        state.votingSelectedIds = new Set();
+        state.votingTieMode = false;
         state.players.forEach((p) => {
           p.wins = 0;
         });
@@ -1835,6 +2014,7 @@
         showScreen('setup');
         renderPlayerList();
         updateSetupPoolStats();
+        saveSessionState();
       }
 
       /* ===================================================================
@@ -1846,6 +2026,7 @@
           state.soundEnabled = !state.soundEnabled;
           els.iconSoundOn.classList.toggle('hidden', !state.soundEnabled);
           els.iconSoundOff.classList.toggle('hidden', state.soundEnabled);
+          saveSessionState();
           showToast(state.soundEnabled ? 'Audio cues enabled' : 'Audio cues muted');
         });
 
@@ -1890,6 +2071,7 @@
           });
           playChime('tap');
           renderPlayerList();
+          saveSessionState();
           showToast('Demo singers added!');
         });
 
@@ -1899,6 +2081,7 @@
             state.selectedCategory = btn.dataset.cat;
             playChime('tap');
             renderCategoryButtons();
+            saveSessionState();
           });
         });
 
@@ -1908,6 +2091,7 @@
             state.totalRounds -= 1;
             els.displayTotalRounds.textContent = String(state.totalRounds);
             playChime('tap');
+            saveSessionState();
           }
         });
 
@@ -1916,6 +2100,7 @@
             state.totalRounds += 1;
             els.displayTotalRounds.textContent = String(state.totalRounds);
             playChime('tap');
+            saveSessionState();
           }
         });
 
@@ -1939,19 +2124,21 @@
           if (state.players.length < 2) return;
           state.currentRound = 1;
           state.roundQueue = [];
-          state.lastFirstSingerId = null;
+          state.lastRoundFinalSingerId = null;
+          state.roundLastActualSingerId = null;
           state.roundHistory = [];
+          state.roundWinnerSnapshot = null;
           state.players.forEach((p) => (p.wins = 0));
           playChime('tap');
           startRoundReroll();
         });
 
-        // Reroll Screen
-        els.btnRerollTheme.addEventListener('click', handleRerollTap);
-        els.btnLockEarly.addEventListener('click', () => {
+        // Theme Decision Screen (Untimed Select / Reroll)
+        els.btnSelectTheme.addEventListener('click', () => {
           playChime('lock');
           enterSingerReadyBuffer();
         });
+        els.btnRerollTheme.addEventListener('click', handleRerollTap);
 
         // Ready Buffer Screen
         els.btnSingerReady.addEventListener('click', startActivePerformance);
@@ -1981,6 +2168,7 @@
           }
           renderTieModeUI();
           renderVotingList();
+          saveSessionState();
         });
         els.btnConfirmVote.addEventListener('click', confirmRoundVote);
 
@@ -1993,6 +2181,14 @@
         // Podium Screen
         els.btnShareResults.addEventListener('click', shareOrCopyResults);
         els.btnPlayAgain.addEventListener('click', resetSessionPlayAgain);
+
+        // Safety-net persistence when switching apps or leaving the tab on mobile
+        window.addEventListener('pagehide', saveSessionState);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden') {
+            saveSessionState();
+          }
+        });
       }
 
       /* ===================================================================
@@ -2003,6 +2199,11 @@
         renderCategoryButtons();
         renderPlayerList();
         await loadThemeLibraries();
+
+        const restoredActiveSession = restoreSessionState();
+        if (restoredActiveSession) {
+          showToast('Session restored — welcome back!');
+        }
       }
 
       window.addEventListener('load', init);
